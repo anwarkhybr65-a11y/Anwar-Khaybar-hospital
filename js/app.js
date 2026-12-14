@@ -340,10 +340,13 @@ const I18N = {
     myClinicStock: "مخزون العيادة",
     addClinicItem: "إضافة صنف موجود في العيادة",
     clinicItemList: "قائمة مخزون العيادات",
-    clinicItemListHint: "اكتب الصنف ثم اختر العيادة. بعد الإضافة لا يستطيع الطاقم إلا تحديد الكمية بالعلبة أو الحبة وتاريخ الصلاحية.",
+    clinicItemListHint: "اكتب الصنف ثم اختر العيادة. بعد الإضافة يحدد الطاقم العلب الكاملة والعلب المفتوحة وتاريخ الصلاحية.",
     assignClinic: "إضافة للعيادة",
     clinicItemExists: "هذا الصنف مضاف لهذه العيادة مسبقاً.",
-    staffQtyHint: "أضف الصنف الموجود في العيادة، ثم حدد الكمية وتاريخ الصلاحية.",
+    staffQtyHint: "اكتب عدد العلب الكاملة وعدد العلب المفتوحة، ثم تاريخ الصلاحية.",
+    completeBox: "العلبة الكاملة",
+    openBoxes: "العلب المفتوحة",
+    openBoxesNeedSql: "شغّل ملف sql/add_open_boxes.sql مرة واحدة حتى تُحفظ العلب المفتوحة.",
     staffNoClinicItems: "لم تُضف أصناف لهذه العيادة بعد. الإضافة من حساب المسؤول أو النائب.",
     externalRequests: "طلبات خارجية",
     externalSupplies: "المستلزمات الخارجية",
@@ -651,10 +654,13 @@ const I18N = {
     myClinicStock: "Clinic inventory",
     addClinicItem: "Add an item already in the clinic",
     clinicItemList: "Clinic item list",
-    clinicItemListHint: "Write the item, choose the clinic, then add it. Clinic staff can only set the quantity in boxes or pieces and the expiry date.",
+    clinicItemListHint: "Write the item, choose the clinic, then add it. Clinic staff then set the complete boxes, the open boxes, and the expiry date.",
     assignClinic: "Add to clinic",
     clinicItemExists: "This item is already assigned to that clinic.",
-    staffQtyHint: "Add an item already in the clinic, then set the quantity and the expiry date.",
+    staffQtyHint: "Enter the complete boxes and the open boxes, then the expiry date.",
+    completeBox: "Complete boxes",
+    openBoxes: "Open boxes",
+    openBoxesNeedSql: "Run sql/add_open_boxes.sql once so open boxes can be saved.",
     staffNoClinicItems: "No items have been assigned to this clinic yet. An admin or deputy adds them.",
     externalRequests: "External requests",
     externalSupplies: "External supplies",
@@ -905,6 +911,11 @@ function packSize(value) {
 
 function pieceCount(boxes, perBox) {
   return Math.max(0, Math.floor(Number(boxes) || 0)) * packSize(perBox);
+}
+
+function countUnits(value) {
+  const count = Math.floor(Number(value));
+  return Number.isFinite(count) && count > 0 ? count : 0;
 }
 
 function totalPieces(boxes, pieces, perBox) {
@@ -2694,7 +2705,7 @@ function clinicAlertLines(row) {
 
 function clinicTable(rows, allowDelete) {
   const showLimit = !isStaff();
-  const headers = [t("itemName"), t("unitSize"), t("quantity")];
+  const headers = [t("itemName"), t("unitSize"), t("completeBox"), t("openBoxes")];
   if (showLimit) headers.push(t("minStock"));
   headers.push(t("expiryDate"), t("daysLeft"));
   if (canSeePrices()) headers.push(t("price"));
@@ -2705,10 +2716,12 @@ function clinicTable(rows, allowDelete) {
     const remove = allowDelete
       ? `<td><button class="btn btn-sm btn-danger" type="button" data-del-clinic="${escapeAttr(row.id)}">${t("deleteVendor")}</button></td>`
       : "";
+    const complete = countUnits(row.quantity);
     return `<tr>
       <td>${escapeAttr(row.productName)}</td>
       <td>${escapeAttr(row.unit)}</td>
-      <td class="${isBelowStockAlert(row.quantity, clinicAlertLimit(row)) ? "stock-low" : ""}">${formatPack(row.quantity, rowPack(row))}</td>
+      <td class="${isBelowStockAlert(complete, clinicAlertLimit(row)) ? "stock-low" : ""}">${complete}</td>
+      <td>${countUnits(row.openBoxes)}</td>
       ${limit}
       <td>${escapeAttr(row.expiryDate || t("noExpiry"))}</td>
       <td>${daysLabel(row.expiryDate)}</td>
@@ -2733,18 +2746,16 @@ function renderStaffAlerts() {
 }
 
 function staffClinicQtyTable(rows) {
-  const headers = [t("itemName"), t("unitSize"), t("quantity"), t("expiryDate"), t("daysLeft"), ""];
-  const body = rows.map((row) => {
-    const quantity = Math.max(0, Math.floor(Number(row.quantity) || 0));
-    return `<tr>
+  const headers = [t("itemName"), t("unitSize"), t("completeBox"), t("openBoxes"), t("expiryDate"), t("daysLeft"), ""];
+  const body = rows.map((row) => `<tr>
       <td>${escapeAttr(row.productName)}</td>
       <td>${escapeAttr(row.unit)}</td>
-      <td><input data-clinic-qty type="number" min="0" step="1" value="${quantity}" /></td>
+      <td><input data-complete-qty type="number" min="0" step="1" value="${countUnits(row.quantity)}" /></td>
+      <td><input data-open-qty type="number" min="0" step="1" value="${countUnits(row.openBoxes)}" /></td>
       <td><input data-clinic-expiry type="date" value="${escapeAttr(row.expiryDate || "")}" /></td>
       <td>${daysLabel(row.expiryDate)}</td>
       <td><button class="btn btn-sm btn-primary" type="button" data-save-clinic-qty="${escapeAttr(row.id)}">${t("saveStock")}</button></td>
-    </tr>`;
-  });
+    </tr>`);
   return table(headers, body);
 }
 
@@ -2779,7 +2790,8 @@ function renderClinicStock() {
         <form class="form-grid" id="clinic-stock-form">
           <div><label>${t("itemName")}</label><input name="itemName" required /></div>
           <div><label>${t("unitSize")}</label><input name="unit" required /></div>
-          <div><label>${t("quantity")}</label><input name="quantity" type="number" min="0" step="1" value="0" /></div>
+          <div><label>${t("completeBox")}</label><input name="completeBoxes" type="number" min="0" step="1" value="0" /></div>
+          <div><label>${t("openBoxes")}</label><input name="openBoxes" type="number" min="0" step="1" value="0" /></div>
           <div><label>${t("expiryDate")}</label><input name="expiryDate" type="date" /></div>
           <div class="full"><button class="btn btn-primary" type="submit">${t("saveItem")}</button></div>
         </form>
@@ -3030,7 +3042,8 @@ async function addStaffClinicItem(form) {
   if (!productName || !unit) return;
   const catalog = (state.supplyItems || []).find((item) => itemNameKey(item.itemName) === itemNameKey(productName));
   const piecesPerBox = 1;
-  const quantity = Math.max(0, Math.floor(Number(data.get("quantity")) || 0));
+  const quantity = countUnits(data.get("completeBoxes"));
+  const openBoxes = countUnits(data.get("openBoxes"));
   const existing = clinicAssignedRows(clinicId).find((row) =>
     itemNameKey(row.productName) === itemNameKey(productName) || (catalog && String(row.productId) === String(catalog.id))
   );
@@ -3052,15 +3065,18 @@ async function addStaffClinicItem(form) {
     row.unit = unit;
     row.piecesPerBox = piecesPerBox;
     row.expiryDate = expiryDate;
+    row.openBoxes = openBoxes;
     const saved = await saveClinicStock(row);
     if (saved?.row) Object.assign(row, saved.row, {
       productName,
       unit,
       quantity: row.quantity,
       piecesPerBox,
+      openBoxes: saved.row.openBoxes === undefined ? openBoxes : saved.row.openBoxes,
       expiryDate: saved.row.expiryDate === undefined ? expiryDate : saved.row.expiryDate,
     });
     if (saved?.packSkipped) alert(t("packNeedSql"));
+    if (saved?.openSkipped) alert(t("openBoxesNeedSql"));
   }
   await recordActivity("clinic_stock_add", `${clinicName(clinicId)} — ${productName} — ${quantity}`);
   form.reset();
@@ -3110,25 +3126,30 @@ async function saveStaffClinicQty(id) {
   const row = clinicAssignedRows(sessionClinic()).find((item) => String(item.id) === String(id));
   const tr = document.querySelector(`[data-save-clinic-qty="${CSS.escape(String(id))}"]`)?.closest("tr");
   if (!row || !tr) return;
-  const quantity = Math.max(0, Math.floor(Number(tr.querySelector("[data-clinic-qty]")?.value) || 0));
+  const quantity = countUnits(tr.querySelector("[data-complete-qty]")?.value);
+  const openBoxes = countUnits(tr.querySelector("[data-open-qty]")?.value);
   const expiryDate = tr.querySelector("[data-clinic-expiry]")?.value || "";
-  if (!Number.isFinite(quantity) || quantity < 0) return;
   const previous = Number(row.quantity) || 0;
+  const previousOpen = countUnits(row.openBoxes);
   const previousExpiry = row.expiryDate || "";
   row.quantity = quantity;
+  row.openBoxes = openBoxes;
   row.expiryDate = expiryDate;
   const saved = await saveClinicStock(row);
   if (saved?.error) {
     row.quantity = previous;
+    row.openBoxes = previousOpen;
     row.expiryDate = previousExpiry;
     notifyDbError(saved.error);
     return;
   }
   if (saved?.row) Object.assign(row, saved.row, {
     quantity,
+    openBoxes: saved.row.openBoxes === undefined ? openBoxes : saved.row.openBoxes,
     expiryDate: saved.row.expiryDate === undefined ? expiryDate : saved.row.expiryDate,
     piecesPerBox: saved.row.piecesPerBox === undefined ? row.piecesPerBox : saved.row.piecesPerBox,
   });
+  if (saved?.openSkipped) alert(t("openBoxesNeedSql"));
   await recordActivity("clinic_stock_add", `${clinicName(sessionClinic())} — ${row.productName} — ${quantity} — ${row.expiryDate || t("noExpiry")}`);
   persist();
 }
@@ -3339,7 +3360,8 @@ async function changeClinicStock(clinicId, productId, expiryDate, delta, meta) {
   if (saved.row) {
     const minStock = saved.row.minStock === undefined ? row.minStock : saved.row.minStock;
     const piecesPerBox = saved.row.piecesPerBox === undefined ? row.piecesPerBox : saved.row.piecesPerBox;
-    Object.assign(row, saved.row, { quantity: next, minStock, piecesPerBox });
+    const openBoxes = saved.row.openBoxes === undefined ? row.openBoxes : saved.row.openBoxes;
+    Object.assign(row, saved.row, { quantity: next, minStock, piecesPerBox, openBoxes });
   }
   return true;
 }

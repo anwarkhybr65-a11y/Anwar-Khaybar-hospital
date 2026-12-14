@@ -826,6 +826,7 @@ export function mapClinicStock(row) {
     expiryDate: row.expiry_date ? dateOnly(row.expiry_date) : "",
     minStock: "min_stock" in row ? Number(row.min_stock) || 0 : undefined,
     piecesPerBox: "pieces_per_box" in row ? Number(row.pieces_per_box) || 1 : undefined,
+    openBoxes: "open_boxes" in row ? Number(row.open_boxes) || 0 : undefined,
   };
 }
 
@@ -865,6 +866,7 @@ function clinicStockPayload(row) {
     const piecesPerBox = Math.floor(Number(row.piecesPerBox));
     payload.pieces_per_box = Number.isFinite(piecesPerBox) && piecesPerBox > 0 ? piecesPerBox : 1;
   }
+  if (clinicOpenReady) payload.open_boxes = countClinicOpen(row.openBoxes);
   return payload;
 }
 
@@ -893,6 +895,12 @@ export async function fetchClinicInventory() {
 
 let clinicMinStockReady = null;
 let clinicPackReady = null;
+let clinicOpenReady = null;
+
+function countClinicOpen(value) {
+  const count = Math.floor(Number(value));
+  return Number.isFinite(count) && count > 0 ? count : 0;
+}
 
 export async function ensureClinicMinStockColumn() {
   if (clinicMinStockReady != null) return clinicMinStockReady;
@@ -908,11 +916,19 @@ export async function ensureClinicPackColumn() {
   return clinicPackReady === true;
 }
 
+export async function ensureClinicOpenColumn() {
+  if (clinicOpenReady != null) return clinicOpenReady;
+  const { error } = await supabase.from("clinic_inventory").select("open_boxes").limit(1);
+  clinicOpenReady = !error;
+  return clinicOpenReady === true;
+}
+
 export async function saveClinicStock(row) {
   const ready = await ensureClinicMinStockColumn();
   const packReady = await ensureClinicPackColumn();
+  const openReady = await ensureClinicOpenColumn();
   const saved = await saveUuidRow("clinic_inventory", row, clinicStockPayload(row), mapClinicStock);
-  return { ...saved, minStockSkipped: !ready, packSkipped: !packReady };
+  return { ...saved, minStockSkipped: !ready, packSkipped: !packReady, openSkipped: !openReady };
 }
 
 export async function deleteClinicStock(id) {
