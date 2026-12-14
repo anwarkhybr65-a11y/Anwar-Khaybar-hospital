@@ -2733,19 +2733,13 @@ function renderStaffAlerts() {
 }
 
 function staffClinicQtyTable(rows) {
-  const headers = [t("itemName"), t("unitSize"), t("boxQty"), t("pieceQty"), t("quantity"), t("expiryDate"), t("daysLeft"), ""];
+  const headers = [t("itemName"), t("unitSize"), t("quantity"), t("expiryDate"), t("daysLeft"), ""];
   const body = rows.map((row) => {
-    const pack = rowPack(row);
-    const boxes = splitPieces(row.quantity, pack).boxes;
+    const quantity = Math.max(0, Math.floor(Number(row.quantity) || 0));
     return `<tr>
       <td>${escapeAttr(row.productName)}</td>
       <td>${escapeAttr(row.unit)}</td>
-      <td>
-        <input data-pack-input type="hidden" value="${pack}" />
-        <input data-boxes-input type="number" min="0" step="1" value="${boxes}" />
-      </td>
-      <td><input data-pieces-input type="number" min="0" step="1" value="${pieceCount(boxes, pack)}" readonly /></td>
-      <td class="${isBelowStockAlert(row.quantity, clinicAlertLimit(row)) ? "stock-low" : ""}">${formatPack(row.quantity, pack)}</td>
+      <td><input data-clinic-qty type="number" min="0" step="1" value="${quantity}" /></td>
       <td><input data-clinic-expiry type="date" value="${escapeAttr(row.expiryDate || "")}" /></td>
       <td>${daysLabel(row.expiryDate)}</td>
       <td><button class="btn btn-sm btn-primary" type="button" data-save-clinic-qty="${escapeAttr(row.id)}">${t("saveStock")}</button></td>
@@ -2762,8 +2756,7 @@ function dispenseForm(clinicId) {
   const note = state.dispensesMissing ? `<div class="clinic-alert">${t("warehouseKindNeedSql")}</div>` : "";
   return `${note}<form class="form-grid" data-dispense-form="${escapeAttr(clinicId)}">
     <div><label>${t("itemName")}</label><select name="stockId" required>${options}</select></div>
-    <div><label>${t("boxQty")}</label><input name="boxes" type="number" min="0" step="1" value="0" /></div>
-    <div><label>${t("pieceQty")}</label><input name="pieces" type="number" min="0" step="1" value="0" readonly /><p class="field-hint">${t("pieceQtyHint")}</p></div>
+    <div><label>${t("quantity")}</label><input name="quantity" type="number" min="1" step="1" value="1" required /></div>
     <div><label>${t("date")}</label><input name="date" type="date" value="${todayISO()}" required /></div>
     <div class="full"><button class="btn btn-primary" type="submit">${t("dispense")}</button></div>
   </form>`;
@@ -2786,7 +2779,7 @@ function renderClinicStock() {
         <form class="form-grid" id="clinic-stock-form">
           <div><label>${t("itemName")}</label><input name="itemName" required /></div>
           <div><label>${t("unitSize")}</label><input name="unit" required /></div>
-          <div><label>${t("boxQty")}</label><input name="boxes" type="number" min="0" step="1" value="0" /></div>
+          <div><label>${t("quantity")}</label><input name="quantity" type="number" min="0" step="1" value="0" /></div>
           <div><label>${t("expiryDate")}</label><input name="expiryDate" type="date" /></div>
           <div class="full"><button class="btn btn-primary" type="submit">${t("saveItem")}</button></div>
         </form>
@@ -2857,8 +2850,7 @@ async function submitDispense(form) {
   if (!isDoctor() || clinicId !== sessionClinic()) return;
   const data = new FormData(form);
   const stock = (state.clinicStock || []).find((row) => String(row.id) === String(data.get("stockId")) && row.clinicId === clinicId);
-  const per = rowPack(stock);
-  const quantity = totalPieces(data.get("boxes"), data.get("pieces"), per);
+  const quantity = Math.floor(Number(data.get("quantity")));
   if (!stock || !Number.isFinite(quantity) || quantity < 1) return;
   if (quantity > Number(stock.quantity)) {
     alert(t("insufficientStock"));
@@ -2875,7 +2867,7 @@ async function submitDispense(form) {
     productId: stock.productId,
     productName: stock.productName,
     quantity,
-    unitPrice: listUnitPrice(catalog, per),
+    unitPrice: listUnitPrice(catalog),
     date: String(data.get("date") || todayISO()),
   });
   if (saved.missing) {
@@ -3037,8 +3029,8 @@ async function addStaffClinicItem(form) {
   const expiryDate = String(data.get("expiryDate") || "");
   if (!productName || !unit) return;
   const catalog = (state.supplyItems || []).find((item) => itemNameKey(item.itemName) === itemNameKey(productName));
-  const piecesPerBox = packSize(catalog?.piecesPerBox);
-  const quantity = pieceCount(data.get("boxes"), piecesPerBox);
+  const piecesPerBox = 1;
+  const quantity = Math.max(0, Math.floor(Number(data.get("quantity")) || 0));
   const existing = clinicAssignedRows(clinicId).find((row) =>
     itemNameKey(row.productName) === itemNameKey(productName) || (catalog && String(row.productId) === String(catalog.id))
   );
@@ -3118,7 +3110,7 @@ async function saveStaffClinicQty(id) {
   const row = clinicAssignedRows(sessionClinic()).find((item) => String(item.id) === String(id));
   const tr = document.querySelector(`[data-save-clinic-qty="${CSS.escape(String(id))}"]`)?.closest("tr");
   if (!row || !tr) return;
-  const quantity = pieceCount(tr.querySelector("[data-boxes-input]")?.value, rowPack(row));
+  const quantity = Math.max(0, Math.floor(Number(tr.querySelector("[data-clinic-qty]")?.value) || 0));
   const expiryDate = tr.querySelector("[data-clinic-expiry]")?.value || "";
   if (!Number.isFinite(quantity) || quantity < 0) return;
   const previous = Number(row.quantity) || 0;
