@@ -2098,12 +2098,18 @@ function bindWithdrawForms() {
         product.stock = stockAfterMovement(trackedStock(product), result.stock, -row.quantity);
         releaseWarehouseQtyDraft(product.id);
       }
+      const target = findClinicStockTarget(row.clinicId, row.productId, row.productName);
       const addedToClinic = await changeClinicStock(
         row.clinicId,
-        row.productId,
-        product?.expiryDate || "",
-        row.quantity,
-        { productName: row.productName, unit: product?.unit || "", piecesPerBox: product?.piecesPerBox }
+        target ? target.productId : row.productId,
+        target ? target.expiryDate || "" : product?.expiryDate || "",
+        countUnits(data.get("boxes")),
+        {
+          stockId: target?.id,
+          productName: target?.productName || row.productName,
+          unit: target?.unit || product?.unit || "",
+          piecesPerBox: target ? undefined : product?.piecesPerBox,
+        }
       );
       if (!addedToClinic) {
         await deleteWithdrawal(result.row.id, row.clinicId);
@@ -3318,12 +3324,40 @@ async function persistRequest(req) {
   return true;
 }
 
+function withdrawnBoxes(quantity, perBox) {
+  const pack = packSize(perBox);
+  const pieces = Math.floor(Number(quantity) || 0);
+  if (pieces < 1) return 0;
+  if (pack > 1 && pieces % pack === 0) return pieces / pack;
+  return pieces;
+}
+
+function findClinicStockTarget(clinicId, productId, productName) {
+  const rows = (state.clinicStock || []).filter((row) => row.clinicId === clinicId);
+  const name = normalizeSearchText(productName);
+  const sameName = rows.filter((row) => name && normalizeSearchText(row.productName) === name);
+  const sameId = rows.filter((row) => productId && String(row.productId) === String(productId));
+  const pool = sameName.length ? sameName : sameId;
+  if (!pool.length) return null;
+  return pool.slice().sort((a, b) => {
+    const aEmpty = a.expiryDate ? 1 : 0;
+    const bEmpty = b.expiryDate ? 1 : 0;
+    if (aEmpty !== bEmpty) return aEmpty - bEmpty;
+    return String(a.id).localeCompare(String(b.id));
+  })[0];
+}
+
 async function changeClinicStock(clinicId, productId, expiryDate, delta, meta) {
   if (!Array.isArray(state.clinicStock)) state.clinicStock = [];
   const expiry = expiryDate || "";
-  let row = state.clinicStock.find(
-    (item) => item.clinicId === clinicId && String(item.productId) === String(productId) && (item.expiryDate || "") === expiry
-  );
+  let row = meta?.stockId
+    ? state.clinicStock.find((item) => item.clinicId === clinicId && String(item.id) === String(meta.stockId))
+    : null;
+  if (!row) {
+    row = state.clinicStock.find(
+      (item) => item.clinicId === clinicId && String(item.productId) === String(productId) && (item.expiryDate || "") === expiry
+    );
+  }
   if (!row) {
     if (delta < 0) return false;
     row = {
@@ -5096,12 +5130,13 @@ document.addEventListener("click", async (e) => {
       }
     }
     if (withdrawn) {
+      const target = findClinicStockTarget(withdrawn.clinicId, withdrawn.productId, withdrawn.productName);
       await changeClinicStock(
         withdrawn.clinicId,
-        withdrawn.productId,
-        product?.expiryDate || "",
-        -(Number(withdrawn.quantity) || 0),
-        { productName: withdrawn.productName, unit: product?.unit || "" }
+        target ? target.productId : withdrawn.productId,
+        target ? target.expiryDate || "" : product?.expiryDate || "",
+        -withdrawnBoxes(withdrawn.quantity, target?.piecesPerBox || product?.piecesPerBox),
+        { stockId: target?.id, productName: target?.productName || withdrawn.productName, unit: target?.unit || product?.unit || "" }
       );
     }
     state.withdrawals = state.withdrawals.filter((w) => String(w.id) !== String(id));
