@@ -5186,6 +5186,68 @@ async function overlayInventoryTables(result) {
   await overlayCategory(result.emergencySupplies, true);
 }
 
+async function mergeDuplicateClinicItems() {
+  const groups = new Map();
+  for (const row of state.clinicStock || []) {
+    const name = normalizeSearchText(row.productName);
+    if (!name) continue;
+    const key = `${row.clinicId}\n${name}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(row);
+  }
+  for (const rows of groups.values()) {
+    if (rows.length < 2) continue;
+    const ordered = rows.slice().sort((a, b) => {
+      const aEmpty = a.expiryDate ? 1 : 0;
+      const bEmpty = b.expiryDate ? 1 : 0;
+      if (aEmpty !== bEmpty) return aEmpty - bEmpty;
+      return String(a.id).localeCompare(String(b.id));
+    });
+    const keep = ordered[0];
+    for (const extra of ordered.slice(1)) {
+      const previousQty = Number(keep.quantity) || 0;
+      const previousOpen = countUnits(keep.openBoxes);
+      const previousExpiry = keep.expiryDate || "";
+      const quantity = previousQty + (Number(extra.quantity) || 0);
+      const openBoxes = previousOpen + countUnits(extra.openBoxes);
+      const expiryDate = previousExpiry || extra.expiryDate || "";
+      keep.quantity = quantity;
+      keep.openBoxes = openBoxes;
+      keep.expiryDate = expiryDate;
+      const saved = await saveClinicStock(keep);
+      if (saved?.error) {
+        keep.quantity = previousQty;
+        keep.openBoxes = previousOpen;
+        keep.expiryDate = previousExpiry;
+        notifyDbError(saved.error);
+        return;
+      }
+      if (saved?.openSkipped && openBoxes !== previousOpen) {
+        keep.quantity = previousQty;
+        keep.openBoxes = previousOpen;
+        keep.expiryDate = previousExpiry;
+        alert(t("openBoxesNeedSql"));
+        return;
+      }
+      if (saved?.row) {
+        Object.assign(keep, saved.row, {
+          quantity,
+          openBoxes: saved.row.openBoxes === undefined ? openBoxes : saved.row.openBoxes,
+          expiryDate: saved.row.expiryDate === undefined ? expiryDate : saved.row.expiryDate,
+          piecesPerBox: saved.row.piecesPerBox === undefined ? keep.piecesPerBox : saved.row.piecesPerBox,
+          minStock: saved.row.minStock === undefined ? keep.minStock : saved.row.minStock,
+        });
+      }
+      const removed = await deleteClinicStock(extra.id);
+      if (removed?.error) {
+        notifyDbError(removed.error);
+        return;
+      }
+      state.clinicStock = state.clinicStock.filter((row) => String(row.id) !== String(extra.id));
+    }
+  }
+}
+
 async function applyClinicDefaultThreshold() {
   const rows = (state.clinicStock || []).filter((row) => alertThreshold(row.minStock) !== DEFAULT_LOW_STOCK);
   for (const row of rows) {
@@ -5233,6 +5295,7 @@ async function hydrateFromDatabase() {
   state.clinicNames = clinicNames;
   state.requests = cloudList(result.supplyRequests);
   state.clinicStock = cloudList(result.clinicInventory);
+  await mergeDuplicateClinicItems();
   await applyClinicDefaultThreshold();
   state.externalSupplies = cloudList(result.externalSupplies);
   state.activityLog = cloudList(result.activityLog);
