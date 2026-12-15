@@ -951,8 +951,11 @@ export function mapExternalSupply(row) {
     actualPrice: "actual_price" in row && row.actual_price != null && row.actual_price !== "" ? Number(row.actual_price) : undefined,
     stock: Number(row.stock) || 0,
     expiryDate: row.expiry_date ? String(row.expiry_date).slice(0, 10) : "",
+    section: "section" in row ? row.section || "general" : undefined,
   };
 }
+
+const EXTERNAL_SECTION_IDS = new Set(["endo", "filling", "ortho", "pedo", "surgery", "prostho", "general"]);
 
 function externalSupplyPayload(row) {
   return {
@@ -965,6 +968,7 @@ function externalSupplyPayload(row) {
     actual_price: storedActualPrice(row),
     stock: Number(row.stock) || 0,
     expiry_date: row.expiryDate || null,
+    section: EXTERNAL_SECTION_IDS.has(row.section) ? row.section : "general",
   };
 }
 
@@ -973,6 +977,7 @@ export async function fetchExternalSupplies() {
 }
 
 let externalActualReady = null;
+let externalSectionReady = null;
 
 export async function ensureExternalActualPriceColumn() {
   if (externalActualReady != null) return externalActualReady;
@@ -981,20 +986,29 @@ export async function ensureExternalActualPriceColumn() {
   return externalActualReady === true;
 }
 
+export async function ensureExternalSectionColumn() {
+  if (externalSectionReady != null) return externalSectionReady;
+  const { error } = await supabase.from("external_supplies").select("section").limit(1);
+  externalSectionReady = !error;
+  return externalSectionReady === true;
+}
+
 export async function saveExternalSupply(row) {
   const ready = await ensureExternalActualPriceColumn();
+  const sectionReady = await ensureExternalSectionColumn();
   const payload = externalSupplyPayload(row);
   if (!ready) delete payload.actual_price;
+  if (!sectionReady) delete payload.section;
   let saved = await saveUuidRow("external_supplies", row, payload, mapExternalSupply);
   const missingQtyColumns = saved.error && /stock|expiry_date/.test(saved.error) && /column|schema cache/i.test(saved.error);
-  if (!missingQtyColumns) return { ...saved, actualPriceSkipped: !ready };
+  if (!missingQtyColumns) return { ...saved, actualPriceSkipped: !ready, sectionSkipped: !sectionReady };
   const basic = { ...payload };
   delete basic.stock;
   delete basic.expiry_date;
   delete basic.actual_price;
   saved = await saveUuidRow("external_supplies", row, basic, mapExternalSupply);
   if (!saved.error) saved.stockSkipped = true;
-  return { ...saved, actualPriceSkipped: true };
+  return { ...saved, actualPriceSkipped: true, sectionSkipped: !sectionReady };
 }
 
 export async function deleteExternalSupply(id) {

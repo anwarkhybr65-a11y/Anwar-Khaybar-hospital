@@ -42,6 +42,16 @@ const KEY = "anwar-khaybar-procurement";
 
 const DEFAULT_LOW_STOCK = 2;
 
+const EXTERNAL_SECTIONS = [
+  ["endo", "sectionEndo"],
+  ["filling", "sectionFilling"],
+  ["ortho", "sectionOrtho"],
+  ["pedo", "sectionPedo"],
+  ["surgery", "sectionSurgery"],
+  ["prostho", "sectionProstho"],
+  ["general", "sectionGeneral"],
+];
+
 const CLINICS = [
   { id: "ahmed", ar: "عيادة دكتور أحمد", en: "Dr. Ahmed clinic", letter: "أ", color: "#0d6e6e", warehouses: ["dental", "general"] },
   { id: "faten", ar: "عيادة دكتورة فاتن", en: "Dr. Faten clinic", letter: "ف", color: "#0b2c3d", warehouses: ["dental", "general"] },
@@ -352,6 +362,16 @@ const I18N = {
     externalSupplies: "المستلزمات الخارجية",
     externalSuppliesHint: "أصناف هذه الصفحة هي التي تظهر عند إنشاء طلب خارجي.",
     noExternalProducts: "لا توجد مستلزمات خارجية. أضفها من صفحة المستلزمات الخارجية.",
+    noExternalSection: "لا توجد أصناف في هذا القسم.",
+    externalSection: "القسم",
+    externalSectionNeedSql: "شغّل ملف sql/add_external_section.sql مرة واحدة حتى يُحفظ قسم الصنف.",
+    sectionEndo: "العصب",
+    sectionFilling: "الحشوات",
+    sectionOrtho: "التقويم",
+    sectionPedo: "الأطفال",
+    sectionSurgery: "الجراحة",
+    sectionProstho: "التركيبات",
+    sectionGeneral: "عامة",
     internalRequests: "طلبات داخلية",
     cleaningRequests: "طلبات النظافة",
     noCleaningProducts: "لا توجد مستلزمات نظافة متوفرة في المستودع.",
@@ -666,6 +686,16 @@ const I18N = {
     externalSupplies: "External supplies",
     externalSuppliesHint: "Items on this page are the ones available for an external request.",
     noExternalProducts: "There are no external supplies yet. Add them on the external supplies page.",
+    noExternalSection: "There are no items in this section.",
+    externalSection: "Section",
+    externalSectionNeedSql: "Run sql/add_external_section.sql once so the item section can be saved.",
+    sectionEndo: "Endodontics",
+    sectionFilling: "Fillings",
+    sectionOrtho: "Orthodontics",
+    sectionPedo: "Pediatrics",
+    sectionSurgery: "Surgery",
+    sectionProstho: "Prosthodontics",
+    sectionGeneral: "General",
     internalRequests: "Internal requests",
     cleaningRequests: "Cleaning requests",
     noCleaningProducts: "No cleaning supplies are available in the warehouse.",
@@ -2664,6 +2694,8 @@ function renderArchive() {
 }
 
 let requestTab = "external";
+let externalSection = "general";
+let externalCatalogSection = "general";
 
 function clinicRows(clinicId) {
   return (state.clinicStock || []).filter((row) => row.clinicId === clinicId && Number(row.quantity) > 0);
@@ -3181,6 +3213,20 @@ function clinicChoiceLabel(row) {
   return itemChoiceLabel({ itemName: row.productName, type: catalog?.type || "" });
 }
 
+function externalSectionOf(item) {
+  const id = String(item?.section || "");
+  return EXTERNAL_SECTIONS.some(([key]) => key === id) ? id : "general";
+}
+
+function externalSectionOptions(selected) {
+  const current = externalSectionOf({ section: selected });
+  return EXTERNAL_SECTIONS.map(([id, key]) => `<option value="${id}" ${id === current ? "selected" : ""}>${escapeAttr(t(key))}</option>`).join("");
+}
+
+function externalSectionNav(active, attr) {
+  return `<div class="subnav">${EXTERNAL_SECTIONS.map(([id, key]) => `<button class="subnav-btn ${active === id ? "active" : ""}" type="button" ${attr}="${id}">${t(key)}</button>`).join("")}</div>`;
+}
+
 function requestChoices(kind) {
   if (kind === "return") {
     return clinicRows(sessionClinic()).map((row) => ({
@@ -3206,6 +3252,7 @@ function requestChoices(kind) {
       value: item.id,
       label: itemChoiceLabel(item),
       max: "",
+      section: externalSectionOf(item),
     }));
   }
   if (kind === "cleaning") {
@@ -3261,27 +3308,40 @@ function renderRequests() {
     .map(([kind, key]) => `<button class="subnav-btn ${requestTab === kind ? "active" : ""}" type="button" data-request-tab="${kind}">${t(key)}</button>`)
     .join("");
   const choices = isStaff() ? requestChoices(requestTab) : [];
+  const visibleChoices = requestTab === "external" ? choices.filter((choice) => choice.section === externalSection) : choices;
   const emptyText = requestTab === "external"
-    ? t("noExternalProducts")
+    ? t("noExternalSection")
     : requestTab === "cleaning"
       ? t("noCleaningProducts")
       : t("noRequestProducts");
   const externalLink = requestTab === "external" && isManager()
     ? `<p><button class="btn btn-navy" type="button" data-open-page="external">${t("externalSupplies")}</button></p>`
     : "";
+  const sectionNav = requestTab === "external" ? externalSectionNav(externalSection, "data-external-section") : "";
   const noteLabel = requestTab === "dispose" ? t("disposeNote") : t("requestNote");
   const noteRequired = requestTab === "dispose" ? "required" : "";
   const form = isStaff()
     ? `<div class="card"><h3>${t("sendRequest")}</h3>
-        ${choices.length ? `<form class="form-grid" data-request-form>
-          <div><label>${t("itemName")}</label><select name="itemId" required>${choices.map((choice) => `<option value="${escapeAttr(choice.value)}">${escapeAttr(choice.label)}</option>`).join("")}</select></div>
+        ${sectionNav}
+        ${visibleChoices.length ? `<form class="form-grid" data-request-form>
+          <div><label>${t("itemName")}</label><select name="itemId" required>${visibleChoices.map((choice) => `<option value="${escapeAttr(choice.value)}">${escapeAttr(choice.label)}</option>`).join("")}</select></div>
           <div><label>${t("quantity")}</label><input name="quantity" type="number" min="1" step="1" required /></div>
           <div class="full"><label>${noteLabel}</label><input name="note" ${noteRequired} /></div>
           <div class="full"><button class="btn btn-primary" type="submit">${t("sendRequest")}</button></div>
         </form>` : `<p class="empty">${emptyText}</p>`}
       </div>`
-    : "";
-  const list = (state.requests || []).filter((row) => row.kind === requestTab && (!isStaff() || row.clinicId === sessionClinic()));
+    : requestTab === "external" && isManager()
+      ? sectionNav
+      : "";
+  const list = (state.requests || []).filter((row) => {
+    if (row.kind !== requestTab) return false;
+    if (isStaff() && row.clinicId !== sessionClinic()) return false;
+    if (requestTab !== "external") return true;
+    const item = (state.externalSupplies || []).find(
+      (entry) => String(entry.id) === String(row.productId) || itemNameKey(entry.itemName) === itemNameKey(row.productName)
+    );
+    return externalSectionOf(item) === externalSection;
+  });
   const pendingNotice = isManager() && list.some((row) => row.status === "pending") && requestTab === "return"
     ? `<div class="clinic-alert">${t("returnPendingAlert")}</div>`
     : isManager() && list.some((row) => row.status === "pending") && requestTab === "dispose"
@@ -3676,14 +3736,19 @@ function externalQtyStatus(item) {
 function renderExternalSupplies() {
   const panel = document.getElementById("external-supply-panel");
   if (!panel) return;
-  const items = (state.externalSupplies || []).filter((item) => matchesCatalogName(item.itemName, "external"));
+  const items = (state.externalSupplies || []).filter(
+    (item) => externalSectionOf(item) === externalCatalogSection && matchesCatalogName(item.itemName, "external")
+  );
   const supplierOptions = `<option value="">${t("selectVendor")}</option>` + state.suppliers.map((supplier) => `<option value="${escapeAttr(supplier.id)}">${escapeAttr(supplier.name)}</option>`).join("");
+  const sectionNav = externalSectionNav(externalCatalogSection, "data-external-catalog");
   const form = isManager()
     ? `<div class="card"><h3>${t("addItem")}</h3>
+        ${sectionNav}
         <form class="form-grid" id="external-supply-form">
           <div><label>${t("itemName")}</label><input name="itemName" required /></div>
           <div><label>${t("unitSize")}</label><input name="unit" required /></div>
           <div><label>${t("itemType")}</label><input name="type" required /></div>
+          <div><label>${t("externalSection")}</label><select name="section">${externalSectionOptions(externalCatalogSection)}</select></div>
           <div><label>${t("vendor")}</label><select name="supplierId">${supplierOptions}</select></div>
           <div><label>${t("price")}</label><input name="price" data-list-price type="number" min="0" step="0.01" required /></div>
           <div><label>${t("actualPrice")}</label><input name="actualPrice" data-actual-price type="number" min="0" step="0.01" /><p class="field-hint">${t("actualPriceHint")}</p></div>
@@ -3693,12 +3758,13 @@ function renderExternalSupplies() {
       </div>`
     : "";
   const headers = canSeePrices()
-    ? [t("itemName"), t("unitSize"), t("itemType"), t("vendor"), t("price"), t("actualPrice"), t("quantity"), t("expiryDate"), ""]
-    : [t("itemName"), t("unitSize"), t("itemType")];
+    ? [t("itemName"), t("unitSize"), t("itemType"), t("externalSection"), t("vendor"), t("price"), t("actualPrice"), t("quantity"), t("expiryDate"), ""]
+    : [t("itemName"), t("unitSize"), t("itemType"), t("externalSection")];
   const rows = items.map((item) => {
     const supplier = item.supplierName || supplierById(item.supplierId)?.name || "";
+    const sectionSelect = `<select data-set-section="${escapeAttr(item.id)}">${externalSectionOptions(externalSectionOf(item))}</select>`;
     if (!canSeePrices()) {
-      return `<tr><td>${escapeAttr(item.itemName)}</td><td>${escapeAttr(item.unit)}</td><td>${escapeAttr(item.type)}</td></tr>`;
+      return `<tr><td>${escapeAttr(item.itemName)}</td><td>${escapeAttr(item.unit)}</td><td>${escapeAttr(item.type)}</td><td>${sectionSelect}</td></tr>`;
     }
     const warehouse = (state.supplyItems || []).find((entry) => String(entry.sourceId) === String(item.id));
     const stockValue = warehouse ? (warehouse.stock == null || warehouse.stock === "" ? "" : warehouse.stock) : (Number(item.stock) || 0);
@@ -3707,6 +3773,7 @@ function renderExternalSupplies() {
       <td>${escapeAttr(item.itemName)}</td>
       <td>${escapeAttr(item.unit)}</td>
       <td>${escapeAttr(item.type)}</td>
+      <td>${sectionSelect}</td>
       <td>${escapeAttr(supplier)}</td>
       <td>${Number(item.price) || 0} ${t("currency")}</td>
       <td>${paidPrice(warehouse || item)} ${t("currency")}</td>
@@ -3720,7 +3787,7 @@ function renderExternalSupplies() {
       </td>
     </tr>`;
   });
-  panel.innerHTML = `${form}<div class="card table-wrap"><h3>${t("externalSupplies")}</h3>${table(headers, rows)}</div>`;
+  panel.innerHTML = `${form}<div class="card table-wrap"><h3>${t("externalSupplies")}</h3>${isManager() ? "" : sectionNav}${table(headers, rows)}</div>`;
 }
 
 async function syncExternalStockToWarehouse(item, { preserveQuantity = false, applyQuantity = false } = {}) {
@@ -3765,6 +3832,7 @@ async function addExternalSupply(form) {
     itemName: String(data.get("itemName") || "").trim(),
     unit: String(data.get("unit") || "").trim(),
     type: String(data.get("type") || "").trim(),
+    section: externalSectionOf({ section: data.get("section") }),
     supplierId,
     supplierName: supplierById(supplierId)?.name || "",
     price: Number(data.get("price")) || 0,
@@ -3779,11 +3847,12 @@ async function addExternalSupply(form) {
     notifyDbError(saved.error);
     return;
   }
-  const stored = { ...row, ...(saved.row || {}), stock: 0, expiryDate: "", minStock: row.minStock, actualPrice: saved.row?.actualPrice === undefined ? row.actualPrice : saved.row.actualPrice };
+  const stored = { ...row, ...(saved.row || {}), stock: 0, expiryDate: "", section: saved.row?.section || row.section, minStock: row.minStock, actualPrice: saved.row?.actualPrice === undefined ? row.actualPrice : saved.row.actualPrice };
   const synced = await syncExternalStockToWarehouse(stored);
   if (!synced.ok) notifyDbError(synced.error);
   else if (synced.minStockSkipped) alert(t("minStockNeedSql"));
   if (saved.actualPriceSkipped || synced.actualPriceSkipped) alert(t("actualPriceNeedSql"));
+  if (saved.sectionSkipped && stored.section !== "general") alert(t("externalSectionNeedSql"));
   if (!Array.isArray(state.externalSupplies)) state.externalSupplies = [];
   state.externalSupplies.unshift(stored);
   await recordActivity("external_add", stored.itemName);
@@ -3861,6 +3930,7 @@ function openEditExternal(id) {
       <div><label>${t("itemName")}</label><input name="itemName" value="${escapeAttr(item.itemName)}" required /></div>
       <div><label>${t("unitSize")}</label><input name="unit" value="${escapeAttr(item.unit)}" required /></div>
       <div><label>${t("itemType")}</label><input name="type" value="${escapeAttr(item.type)}" required /></div>
+      <div><label>${t("externalSection")}</label><select name="section">${externalSectionOptions(externalSectionOf(item))}</select></div>
       <div><label>${t("vendor")}</label><select name="supplierId">${supplierOptions}</select></div>
       <div><label>${t("price")}</label><input name="price" data-list-price type="number" min="0" step="0.01" value="${Number(item.price) || 0}" required /></div>
       <div><label>${t("actualPrice")}</label><input name="actualPrice" data-actual-price type="number" min="0" step="0.01" value="${paidPrice(item)}" /><p class="field-hint">${t("actualPriceHint")}</p></div>
@@ -3879,9 +3949,11 @@ async function saveEditedExternal(form) {
   const item = (state.externalSupplies || []).find((row) => String(row.id) === String(data.get("id")));
   if (!item) return;
   const supplierId = String(data.get("supplierId") || "");
+  const previousSection = externalSectionOf(item);
   item.itemName = String(data.get("itemName") || "").trim();
   item.unit = String(data.get("unit") || "").trim();
   item.type = String(data.get("type") || "").trim();
+  item.section = externalSectionOf({ section: data.get("section") });
   item.supplierId = supplierId;
   item.supplierName = supplierById(supplierId)?.name || "";
   item.price = Number(data.get("price")) || 0;
@@ -3889,18 +3961,58 @@ async function saveEditedExternal(form) {
   if (!item.itemName) return;
   const saved = await saveExternalSupply(item);
   if (saved.error) {
+    item.section = previousSection;
     notifyDbError(saved.error);
+    return;
+  }
+  if (saved.sectionSkipped && item.section !== previousSection) {
+    item.section = previousSection;
+    alert(t("externalSectionNeedSql"));
     return;
   }
   if (saved.row) {
     const actualPrice = saved.row.actualPrice === undefined ? item.actualPrice : saved.row.actualPrice;
-    Object.assign(item, saved.row, { stock: item.stock, expiryDate: item.expiryDate, actualPrice });
+    const section = saved.row.section || item.section;
+    Object.assign(item, saved.row, { stock: item.stock, expiryDate: item.expiryDate, actualPrice, section });
   }
   const synced = await syncExternalStockToWarehouse(item, { preserveQuantity: true });
   if (!synced.ok) notifyDbError(synced.error);
   else if (synced.actualPriceSkipped) alert(t("actualPriceNeedSql"));
   await recordActivity("external_update", item.itemName);
   closeModal();
+  persist();
+}
+
+async function saveExternalSection(id, section) {
+  if (!isManager()) return;
+  const item = (state.externalSupplies || []).find((row) => String(row.id) === String(id));
+  if (!item) return;
+  const next = externalSectionOf({ section });
+  const previous = externalSectionOf(item);
+  if (next === previous) return;
+  item.section = next;
+  const saved = await saveExternalSupply(item);
+  if (saved.error) {
+    item.section = previous;
+    notifyDbError(saved.error);
+    persist();
+    return;
+  }
+  if (saved.sectionSkipped) {
+    item.section = previous;
+    alert(t("externalSectionNeedSql"));
+    persist();
+    return;
+  }
+  if (saved.row) {
+    Object.assign(item, saved.row, {
+      section: saved.row.section || next,
+      stock: item.stock,
+      expiryDate: item.expiryDate,
+      actualPrice: saved.row.actualPrice === undefined ? item.actualPrice : saved.row.actualPrice,
+    });
+  }
+  await recordActivity("external_update", `${item.itemName} — ${t(EXTERNAL_SECTIONS.find(([key]) => key === next)?.[1] || "sectionGeneral")}`);
   persist();
 }
 
@@ -4673,7 +4785,19 @@ document.getElementById("page-external").addEventListener("input", (e) => {
   }
 });
 
+document.getElementById("page-external").addEventListener("change", async (e) => {
+  const select = e.target.closest("[data-set-section]");
+  if (!select) return;
+  await saveExternalSection(select.dataset.setSection, select.value);
+});
+
 document.getElementById("page-external").addEventListener("click", async (e) => {
+  const sectionBtn = e.target.closest("[data-external-catalog]");
+  if (sectionBtn) {
+    externalCatalogSection = sectionBtn.dataset.externalCatalog;
+    renderExternalSupplies();
+    return;
+  }
   const editBtn = e.target.closest("[data-edit-external]");
   if (editBtn) {
     openEditExternal(editBtn.dataset.editExternal);
@@ -4693,6 +4817,12 @@ document.getElementById("page-requests").addEventListener("click", async (e) => 
   const openBtn = e.target.closest("[data-open-page]");
   if (openBtn) {
     openPage(openBtn.dataset.openPage);
+    return;
+  }
+  const sectionBtn = e.target.closest("[data-external-section]");
+  if (sectionBtn) {
+    externalSection = sectionBtn.dataset.externalSection;
+    renderRequests();
     return;
   }
   const tab = e.target.closest("[data-request-tab]");
