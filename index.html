@@ -51,6 +51,13 @@
           <span id="user-name"></span>
         </div>
         <div class="top-actions">
+          <div class="alert-wrap">
+            <button class="alert-bell" id="alert-bell" type="button" aria-expanded="false" aria-controls="alert-panel">
+              <span aria-hidden="true">🔔</span>
+              <span class="alert-badge" id="alert-count" hidden>0</span>
+            </button>
+            <div class="alert-panel card" id="alert-panel" hidden></div>
+          </div>
           <button class="btn btn-ghost" id="lang-btn" type="button">English</button>
           <button class="btn btn-danger" id="logout-btn" type="button" data-i18n="logout">تسجيل الخروج</button>
         </div>
@@ -115,7 +122,7 @@
 
         <section class="page" id="page-external">
           <h2 class="page-title" data-i18n="externalSupplies">المستلزمات الخارجية</h2>
-          <p class="empty" data-i18n="externalSuppliesHint">أصناف هذه الصفحة هي التي تظهر عند إنشاء طلب خارجي.</p>
+          <p class="empty" data-i18n="externalSuppliesHint">قائمة للطلب من خارج المستشفى، مقسمة على الأقسام السبعة.</p>
           <div class="product-search"><input data-catalog-search="external" data-i18n-placeholder="searchItems" placeholder="ابحث عن صنف..." /></div>
           <div id="external-supply-panel"></div>
         </section>

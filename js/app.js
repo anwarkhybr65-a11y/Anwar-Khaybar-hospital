@@ -361,7 +361,9 @@ const I18N = {
     staffNoClinicItems: "لم تُضف أصناف لهذه العيادة بعد. الإضافة من حساب المسؤول أو النائب.",
     externalRequests: "طلبات خارجية",
     externalSupplies: "المستلزمات الخارجية",
-    externalSuppliesHint: "أصناف هذه الصفحة هي التي تظهر عند إنشاء طلب خارجي.",
+    externalSuppliesHint: "قائمة للطلب من خارج المستشفى، مقسمة على الأقسام السبعة.",
+    alertsTitle: "التنبيهات",
+    alertsEmpty: "لا توجد تنبيهات.",
     noExternalProducts: "لا توجد مستلزمات خارجية. أضفها من صفحة المستلزمات الخارجية.",
     noExternalSection: "لا توجد أصناف في هذا القسم.",
     externalSection: "القسم",
@@ -686,7 +688,9 @@ const I18N = {
     staffNoClinicItems: "No items have been assigned to this clinic yet. An admin or deputy adds them.",
     externalRequests: "External requests",
     externalSupplies: "External supplies",
-    externalSuppliesHint: "Items on this page are the ones available for an external request.",
+    externalSuppliesHint: "A request list from outside the hospital, split into the seven sections.",
+    alertsTitle: "Alerts",
+    alertsEmpty: "There are no alerts.",
     noExternalProducts: "There are no external supplies yet. Add them on the external supplies page.",
     noExternalSection: "There are no items in this section.",
     externalSection: "Section",
@@ -1477,108 +1481,59 @@ function renderSupplyCategory() {
   if (emergencyTable) emergencyTable.innerHTML = table(supplyItemHeaders(false), supplyRows(state.supplyItems.filter(isEmergency).filter((item) => matchesCatalogName(item.itemName, "emergency")), false));
 }
 
+let alertPanelOpen = false;
+
+function renderAlertCenter() {
+  const bell = document.getElementById("alert-bell");
+  const badge = document.getElementById("alert-count");
+  const panel = document.getElementById("alert-panel");
+  if (!bell || !badge || !panel) return;
+  const low = isManager() ? lowStockItems().slice().sort((a, b) => trackedStock(a) - trackedStock(b)) : [];
+  const expiring = isManager() ? expiryItems() : [];
+  const cleaningLow = isManager() ? lowCleaningItems() : [];
+  const staffLines = isStaff() ? clinicRows(sessionClinic()).flatMap(clinicAlertLines) : [];
+  const count = isStaff() ? staffLines.length : low.length + expiring.length + cleaningLow.length;
+  badge.hidden = count < 1;
+  badge.textContent = String(count);
+  bell.setAttribute("aria-expanded", alertPanelOpen ? "true" : "false");
+  bell.setAttribute("aria-label", `${t("alertsTitle")} ${count}`);
+  panel.hidden = !alertPanelOpen;
+  if (!alertPanelOpen) return;
+  if (!count) {
+    panel.innerHTML = `<h3>${t("alertsTitle")}</h3><p class="empty">${t("alertsEmpty")}</p>`;
+    return;
+  }
+  if (isStaff()) {
+    panel.innerHTML = `<h3>${t("alertsTitle")}</h3><ul>${staffLines.map((line) => `<li>${escapeAttr(line)}</li>`).join("")}</ul>`;
+    return;
+  }
+  const stockRows = low.map((item) => {
+    const qty = trackedStock(item);
+    return `<li>${escapeAttr(t("lowStockItem").replace("{name}", item.itemName).replace("{qty}", formatPack(qty, item.piecesPerBox)))}</li>`;
+  }).join("");
+  const expiryRows = expiring.map((item) => `<li>${escapeAttr(item.itemName)} — ${daysLabel(item.expiryDate)} <button class="btn btn-sm btn-danger" type="button" data-dispose-item="${escapeAttr(item.id)}">${t("dispose")}</button></li>`).join("");
+  const cleaningRows = cleaningLow.map((item) => `<li>${escapeAttr(item.itemName)} — ${Number(item.stock) || 0}</li>`).join("");
+  panel.innerHTML = `<h3>${t("alertsTitle")}</h3>
+    ${low.length ? `<h3>${t("lowStockCard")}</h3><ul>${stockRows}</ul>` : ""}
+    ${expiring.length ? `<h3>${t("expiryCard")}</h3><ul>${expiryRows}</ul>` : ""}
+    ${cleaningLow.length ? `<h3>${t("cleaningLowCard")}</h3><ul>${cleaningRows}</ul>` : ""}`;
+}
+
 function renderDashboardAlerts() {
   const cards = document.getElementById("dash-cards");
   const detail = document.getElementById("dash-detail");
-  if (!cards || !detail) return;
-  if (!canSeePrices()) {
-    cards.innerHTML = "";
+  if (cards) cards.innerHTML = "";
+  if (detail) {
     detail.hidden = true;
     detail.innerHTML = "";
+  }
+  if (!canSeePrices()) {
     const report = document.getElementById("disposal-report");
     if (report) report.innerHTML = "";
+    renderAlertCenter();
     return;
   }
-  const low = lowStockItems().slice().sort((a, b) => trackedStock(a) - trackedStock(b));
-  const expiring = expiryItems();
-  const cleaningLow = lowCleaningItems();
-  const stockAlert = low.length ? t("lowStockCardAlert").replace("{count}", low.length) : t("lowStockCardClear");
-  const expiryAlert = expiring.length ? t("expiryCardAlert").replace("{count}", expiring.length) : t("expiryCardClear");
-  const cleaningAlert = cleaningLow.length ? t("cleaningLowAlert").replace("{count}", cleaningLow.length) : t("cleaningLowClear");
-  cards.innerHTML = `
-    <button class="dash-card dash-card-stock${low.length ? " is-alert" : ""}${dashPanel === "stock" ? " active" : ""}" type="button" data-dash-panel="stock" aria-expanded="${dashPanel === "stock"}">
-      <span class="dash-card-icon" aria-hidden="true">📦</span>
-      <span class="dash-card-body">
-        <span class="dash-card-title">${t("lowStockCard")}</span>
-        <span class="dash-card-alert">${stockAlert}</span>
-      </span>
-      <span class="dash-card-count">${low.length}</span>
-    </button>
-    <button class="dash-card dash-card-expiry${expiring.length ? " is-alert" : ""}${dashPanel === "expiry" ? " active" : ""}" type="button" data-dash-panel="expiry" aria-expanded="${dashPanel === "expiry"}">
-      <span class="dash-card-icon" aria-hidden="true">⏳</span>
-      <span class="dash-card-body">
-        <span class="dash-card-title">${t("expiryCard")}</span>
-        <span class="dash-card-alert">${expiryAlert}</span>
-      </span>
-      <span class="dash-card-count">${expiring.length}</span>
-    </button>
-    <button class="dash-card dash-card-cleaning${cleaningLow.length ? " is-alert" : ""}${dashPanel === "cleaning" ? " active" : ""}" type="button" data-dash-panel="cleaning" aria-expanded="${dashPanel === "cleaning"}">
-      <span class="dash-card-icon" aria-hidden="true">🧼</span>
-      <span class="dash-card-body">
-        <span class="dash-card-title">${t("cleaningLowCard")}</span>
-        <span class="dash-card-alert">${cleaningAlert}</span>
-      </span>
-      <span class="dash-card-count">${cleaningLow.length}</span>
-    </button>`;
-  if (dashPanel === "stock") {
-    detail.hidden = false;
-    detail.innerHTML = `
-      <div class="dash-detail-head"><h3>${t("lowStockTitle")}</h3></div>
-      ${table(
-        [t("itemName"), t("unitSize"), t("itemType"), t("vendor"), t("stockQty"), t("minStock"), t("lowStockTitle")],
-        low.map((item) => {
-          const qty = trackedStock(item);
-          return `<tr>
-            <td>${item.itemName}</td>
-            <td>${item.unit || ""}</td>
-            <td>${item.type || ""}</td>
-            <td>${supplierById(item.supplierId)?.name || item.supplierName || ""}</td>
-            <td class="stock-low">${formatPack(qty, item.piecesPerBox)}</td>
-            <td>${formatPack(alertThreshold(item.minStock), item.piecesPerBox)}</td>
-            <td>${t("lowStockItem").replace("{name}", item.itemName).replace("{qty}", formatPack(qty, item.piecesPerBox))}</td>
-          </tr>`;
-        })
-      )}`;
-  } else if (dashPanel === "expiry") {
-    detail.hidden = false;
-    detail.innerHTML = `
-      <div class="dash-detail-head"><h3>${t("expiryCard")}</h3></div>
-      <p class="empty">${t("expiryHint")}</p>
-      ${table(
-        [t("itemName"), t("unitSize"), t("vendor"), t("stockQty"), t("expiryDate"), t("daysLeft"), t("disposalReason"), ""],
-        expiring.map((item) => {
-          const concern = expiryConcern(item);
-          const qty = trackedStock(item);
-          return `<tr>
-            <td>${item.itemName}</td>
-            <td>${item.unit || ""}</td>
-            <td>${supplierById(item.supplierId)?.name || item.supplierName || ""}</td>
-            <td>${formatPack(qty, item.piecesPerBox)}</td>
-            <td>${item.expiryDate || t("noExpiry")}</td>
-            <td>${daysLabel(item.expiryDate)}</td>
-            <td><span class="badge ${concern === "near" ? "badge-wait" : "badge-danger"}">${disposalReasonLabel(concern)}</span></td>
-            <td><button class="btn btn-sm btn-danger" type="button" data-dispose-item="${escapeAttr(item.id)}">${t("dispose")}</button></td>
-          </tr>`;
-        })
-      )}`;
-  } else if (dashPanel === "cleaning") {
-    detail.hidden = false;
-    detail.innerHTML = `
-      <div class="dash-detail-head"><h3>${t("cleaningLowTitle")}</h3></div>
-      <p class="empty">${cleaningLow.length ? t("cleaningLowAlert").replace("{count}", cleaningLow.length) : t("cleaningLowClear")}</p>
-      ${table(
-        [t("itemName"), t("unitSize"), t("stockQty"), t("minStock")],
-        cleaningLow.map((item) => `<tr>
-          <td>${escapeAttr(item.itemName)}</td>
-          <td>${escapeAttr(item.unit)}</td>
-          <td class="stock-low">${Number(item.stock) || 0}</td>
-          <td>${Number(item.minStock) || 0}</td>
-        </tr>`)
-      )}`;
-  } else {
-    detail.hidden = true;
-    detail.innerHTML = "";
-  }
+  renderAlertCenter();
   renderDisposalReport();
 }
 
@@ -2775,15 +2730,8 @@ function clinicTable(rows, allowDelete) {
 
 function renderStaffAlerts() {
   const box = document.getElementById("staff-alerts");
-  if (!box) return;
-  if (!isStaff()) {
-    box.innerHTML = "";
-    return;
-  }
-  const lines = clinicRows(sessionClinic()).flatMap(clinicAlertLines);
-  box.innerHTML = lines.length
-    ? lines.map((line) => `<div class="clinic-alert">${escapeAttr(line)}</div>`).join("")
-    : `<p class="empty">${t("clinicAlertClear")}</p>`;
+  if (box) box.innerHTML = "";
+  renderAlertCenter();
 }
 
 function staffClinicQtyTable(rows) {
@@ -2823,12 +2771,10 @@ function renderClinicStock() {
     if (title) title.textContent = t("myClinicStock");
     const allRows = clinicAssignedRows(sessionClinic());
     const rows = allRows.filter((row) => clinicItemSection(row) === clinicStockSection);
-    const alerts = clinicRows(sessionClinic()).flatMap(clinicAlertLines);
     const list = rows.length
       ? staffClinicQtyTable(rows)
       : `<p class="empty">${allRows.length ? t("noExternalSection") : t("staffNoClinicItems")}</p>`;
     panel.innerHTML = `
-      ${alerts.map((line) => `<div class="clinic-alert">${escapeAttr(line)}</div>`).join("")}
       <div class="card">
         <h3>${t("addClinicItem")}</h3>
         ${externalSectionNav(clinicStockSection, "data-clinic-section-tab")}
@@ -2851,11 +2797,9 @@ function renderClinicStock() {
   const printAll = `<div class="toolbar" style="margin-bottom:12px"><button class="btn btn-navy" type="button" data-print-clinic="all">${t("print")} ${t("clinicStocks")}</button></div>`;
   panel.innerHTML = printAll + CLINICS.map((clinic) => {
     const rows = clinicAssignedRows(clinic.id);
-    const alerts = clinicRows(clinic.id).flatMap(clinicAlertLines);
     return `<div class="card table-wrap">
       <h3>${escapeAttr(clinicName(clinic.id))}</h3>
       <p><button class="btn btn-sm btn-navy" type="button" data-print-clinic="${escapeAttr(clinic.id)}">${t("print")}</button></p>
-      ${alerts.map((line) => `<div class="clinic-alert">${escapeAttr(line)}</div>`).join("")}
       ${rows.length ? clinicTable(rows, true) : `<p class="empty">${t("noData")}</p>`}
     </div>`;
   }).join("");
@@ -3770,7 +3714,6 @@ function renderExternalSupplies() {
   const items = (state.externalSupplies || []).filter(
     (item) => externalSectionOf(item) === externalCatalogSection && matchesCatalogName(item.itemName, "external")
   );
-  const supplierOptions = `<option value="">${t("selectVendor")}</option>` + state.suppliers.map((supplier) => `<option value="${escapeAttr(supplier.id)}">${escapeAttr(supplier.name)}</option>`).join("");
   const sectionNav = externalSectionNav(externalCatalogSection, "data-external-catalog");
   const form = isManager()
     ? `<div class="card"><h3>${t("addItem")}</h3>
@@ -3780,42 +3723,29 @@ function renderExternalSupplies() {
           <div><label>${t("unitSize")}</label><input name="unit" required /></div>
           <div><label>${t("itemType")}</label><input name="type" required /></div>
           <div><label>${t("externalSection")}</label><select name="section">${externalSectionOptions(externalCatalogSection)}</select></div>
-          <div><label>${t("vendor")}</label><select name="supplierId">${supplierOptions}</select></div>
-          <div><label>${t("price")}</label><input name="price" data-list-price type="number" min="0" step="0.01" required /></div>
-          <div><label>${t("actualPrice")}</label><input name="actualPrice" data-actual-price type="number" min="0" step="0.01" /><p class="field-hint">${t("actualPriceHint")}</p></div>
-          <div><label>${t("minStock")}</label><input name="minStock" type="number" min="0" step="1" required /></div>
           <div class="full"><button class="btn btn-primary" type="submit">${t("saveItem")}</button></div>
         </form>
       </div>`
-    : "";
-  const headers = canSeePrices()
-    ? [t("itemName"), t("unitSize"), t("itemType"), t("externalSection"), t("vendor"), t("price"), t("actualPrice"), t("quantity"), t("expiryDate"), ""]
+    : sectionNav;
+  const headers = isManager()
+    ? [t("itemName"), t("unitSize"), t("itemType"), t("externalSection"), ""]
     : [t("itemName"), t("unitSize"), t("itemType"), t("externalSection")];
   const rows = items.map((item) => {
-    const supplier = item.supplierName || supplierById(item.supplierId)?.name || "";
-    const sectionSelect = `<select data-set-section="${escapeAttr(item.id)}">${externalSectionOptions(externalSectionOf(item))}</select>`;
-    if (!canSeePrices()) {
-      return `<tr><td>${escapeAttr(item.itemName)}</td><td>${escapeAttr(item.unit)}</td><td>${escapeAttr(item.type)}</td><td>${sectionSelect}</td></tr>`;
-    }
-    const warehouse = (state.supplyItems || []).find((entry) => String(entry.sourceId) === String(item.id));
-    const stockValue = warehouse ? (warehouse.stock == null || warehouse.stock === "" ? "" : warehouse.stock) : (Number(item.stock) || 0);
-    const expiryValue = warehouse ? warehouse.expiryDate || "" : item.expiryDate || "";
+    const sectionSelect = isManager()
+      ? `<select data-set-section="${escapeAttr(item.id)}">${externalSectionOptions(externalSectionOf(item))}</select>`
+      : escapeAttr(t(EXTERNAL_SECTIONS.find(([key]) => key === externalSectionOf(item))?.[1] || "sectionGeneral"));
+    const actions = isManager()
+      ? `<td>
+        <button class="btn btn-sm btn-navy" type="button" data-edit-external="${escapeAttr(item.id)}">${t("edit")}</button>
+        <button class="btn btn-sm btn-danger" type="button" data-del-external="${escapeAttr(item.id)}">${t("deleteVendor")}</button>
+      </td>`
+      : "";
     return `<tr>
       <td>${escapeAttr(item.itemName)}</td>
       <td>${escapeAttr(item.unit)}</td>
       <td>${escapeAttr(item.type)}</td>
       <td>${sectionSelect}</td>
-      <td>${escapeAttr(supplier)}</td>
-      <td>${Number(item.price) || 0} ${t("currency")}</td>
-      <td>${paidPrice(warehouse || item)} ${t("currency")}</td>
-      <td><input data-external-stock type="number" min="0" step="1" value="${escapeAttr(stockValue)}" style="max-width:110px" /></td>
-      <td><input data-external-expiry type="date" value="${escapeAttr(expiryValue)}" /></td>
-      <td>
-        <button class="btn btn-sm btn-navy" type="button" data-edit-external="${escapeAttr(item.id)}">${t("edit")}</button>
-        <button class="btn btn-sm btn-primary" type="button" data-save-external="${escapeAttr(item.id)}">${t("saveStock")}</button>
-        <button class="btn btn-sm btn-danger" type="button" data-del-external="${escapeAttr(item.id)}">${t("deleteVendor")}</button>
-        ${externalQtyStatus(item)}
-      </td>
+      ${actions}
     </tr>`;
   });
   panel.innerHTML = `${form}<div class="card table-wrap"><h3>${t("externalSupplies")}</h3>${isManager() ? "" : sectionNav}${table(headers, rows)}</div>`;
@@ -3857,18 +3787,17 @@ async function syncExternalStockToWarehouse(item, { preserveQuantity = false, ap
 async function addExternalSupply(form) {
   if (!isManager()) return;
   const data = new FormData(form);
-  const supplierId = String(data.get("supplierId") || "");
   const row = {
     id: crypto.randomUUID(),
     itemName: String(data.get("itemName") || "").trim(),
     unit: String(data.get("unit") || "").trim(),
     type: String(data.get("type") || "").trim(),
     section: externalSectionOf({ section: data.get("section") }),
-    supplierId,
-    supplierName: supplierById(supplierId)?.name || "",
-    price: Number(data.get("price")) || 0,
-    actualPrice: readPaidPrice(data.get("actualPrice"), data.get("price")),
-    minStock: alertThreshold(data.get("minStock")),
+    supplierId: "",
+    supplierName: "",
+    price: 0,
+    actualPrice: 0,
+    minStock: DEFAULT_LOW_STOCK,
     stock: 0,
     expiryDate: "",
   };
@@ -3878,11 +3807,7 @@ async function addExternalSupply(form) {
     notifyDbError(saved.error);
     return;
   }
-  const stored = { ...row, ...(saved.row || {}), stock: 0, expiryDate: "", section: saved.row?.section || row.section, minStock: row.minStock, actualPrice: saved.row?.actualPrice === undefined ? row.actualPrice : saved.row.actualPrice };
-  const synced = await syncExternalStockToWarehouse(stored);
-  if (!synced.ok) notifyDbError(synced.error);
-  else if (synced.minStockSkipped) alert(t("minStockNeedSql"));
-  if (saved.actualPriceSkipped || synced.actualPriceSkipped) alert(t("actualPriceNeedSql"));
+  const stored = { ...row, ...(saved.row || {}), section: saved.row?.section || row.section };
   if (saved.sectionSkipped && stored.section !== "general") alert(t("externalSectionNeedSql"));
   if (!Array.isArray(state.externalSupplies)) state.externalSupplies = [];
   state.externalSupplies.unshift(stored);
@@ -3891,69 +3816,14 @@ async function addExternalSupply(form) {
   persist();
 }
 
-async function saveExternalSupplyDetails(id) {
+async function saveExternalSupplyDetails() {
   if (!isManager()) return;
-  const item = (state.externalSupplies || []).find((row) => String(row.id) === String(id));
-  const row = document.querySelector(`[data-save-external="${CSS.escape(String(id))}"]`)?.closest("tr");
-  if (!item || !row) return;
-  const stock = Number(row.querySelector("[data-external-stock]")?.value);
-  if (!Number.isFinite(stock) || stock < 0) return;
-  const previousStock = item.stock;
-  const previousWarehouseStock = trackedStock((state.supplyItems || []).find((entry) => String(entry.sourceId) === String(item.id) || String(entry.id) === String(item.id)));
-  const previousExpiry = item.expiryDate || "";
-  const expiryDate = row.querySelector("[data-external-expiry]")?.value || "";
-  item.stock = stock;
-  item.expiryDate = expiryDate;
-  const saved = await saveExternalSupply(item);
-  if (saved.error) {
-    item.stock = previousStock;
-    item.expiryDate = previousExpiry;
-    externalQtyNotice = null;
-    notifyDbError(saved.error);
-    return;
-  }
-  if (saved.stockSkipped) {
-    item.stock = previousStock;
-    item.expiryDate = previousExpiry;
-    externalQtyNotice = { id: item.id, ok: false };
-    alert(t("externalQtyPending"));
-    persist();
-    return;
-  }
-  if (saved.row) Object.assign(item, saved.row, { stock, expiryDate });
-  const synced = await syncExternalStockToWarehouse(item, { applyQuantity: true });
-  if (!synced.ok) {
-    item.stock = previousStock;
-    item.expiryDate = previousExpiry;
-    externalQtyNotice = { id: item.id, ok: false };
-    notifyDbError(synced.error);
-    persist();
-    return;
-  }
-  const storedStock = Number(item.stock) || 0;
-  const storedExpiry = item.expiryDate || "";
-  externalQtyNotice = {
-    id: item.id,
-    ok: storedStock === stock && storedExpiry === expiryDate,
-    stock: storedStock,
-    expiry: storedExpiry,
-  };
-  const mirror = (state.supplyItems || []).find((entry) => String(entry.sourceId) === String(item.id) || String(entry.id) === String(item.id));
-  const added = storedStock - (previousWarehouseStock == null ? 0 : Number(previousWarehouseStock));
-  if (mirror && added > 0) await recordWarehouseInput(mirror, added);
-  if (Number(previousStock) !== storedStock || previousExpiry !== storedExpiry) {
-    await recordActivity("external_update", `${item.itemName} — ${storedStock}${storedExpiry ? ` — ${storedExpiry}` : ""}`);
-  }
-  persist();
 }
 
 function openEditExternal(id) {
   if (!isManager()) return;
   const item = (state.externalSupplies || []).find((row) => String(row.id) === String(id));
   if (!item) return;
-  const supplierOptions = `<option value="">${t("selectVendor")}</option>` + state.suppliers
-    .map((supplier) => `<option value="${escapeAttr(supplier.id)}" ${String(supplier.id) === String(item.supplierId) ? "selected" : ""}>${escapeAttr(supplier.name)}</option>`)
-    .join("");
   openModal(`
     <h2>${t("edit")}</h2>
     <form class="form-grid" id="edit-external-form" onsubmit="event.preventDefault()">
@@ -3962,9 +3832,6 @@ function openEditExternal(id) {
       <div><label>${t("unitSize")}</label><input name="unit" value="${escapeAttr(item.unit)}" required /></div>
       <div><label>${t("itemType")}</label><input name="type" value="${escapeAttr(item.type)}" required /></div>
       <div><label>${t("externalSection")}</label><select name="section">${externalSectionOptions(externalSectionOf(item))}</select></div>
-      <div><label>${t("vendor")}</label><select name="supplierId">${supplierOptions}</select></div>
-      <div><label>${t("price")}</label><input name="price" data-list-price type="number" min="0" step="0.01" value="${Number(item.price) || 0}" required /></div>
-      <div><label>${t("actualPrice")}</label><input name="actualPrice" data-actual-price type="number" min="0" step="0.01" value="${paidPrice(item)}" /><p class="field-hint">${t("actualPriceHint")}</p></div>
       <div class="full"><button class="btn btn-primary" type="submit">${t("saveItem")}</button></div>
     </form>
   `);
@@ -3979,16 +3846,11 @@ async function saveEditedExternal(form) {
   const data = new FormData(form);
   const item = (state.externalSupplies || []).find((row) => String(row.id) === String(data.get("id")));
   if (!item) return;
-  const supplierId = String(data.get("supplierId") || "");
   const previousSection = externalSectionOf(item);
   item.itemName = String(data.get("itemName") || "").trim();
   item.unit = String(data.get("unit") || "").trim();
   item.type = String(data.get("type") || "").trim();
   item.section = externalSectionOf({ section: data.get("section") });
-  item.supplierId = supplierId;
-  item.supplierName = supplierById(supplierId)?.name || "";
-  item.price = Number(data.get("price")) || 0;
-  item.actualPrice = readPaidPrice(data.get("actualPrice"), item.price);
   if (!item.itemName) return;
   const saved = await saveExternalSupply(item);
   if (saved.error) {
@@ -4002,13 +3864,9 @@ async function saveEditedExternal(form) {
     return;
   }
   if (saved.row) {
-    const actualPrice = saved.row.actualPrice === undefined ? item.actualPrice : saved.row.actualPrice;
     const section = saved.row.section || item.section;
-    Object.assign(item, saved.row, { stock: item.stock, expiryDate: item.expiryDate, actualPrice, section });
+    Object.assign(item, saved.row, { section });
   }
-  const synced = await syncExternalStockToWarehouse(item, { preserveQuantity: true });
-  if (!synced.ok) notifyDbError(synced.error);
-  else if (synced.actualPriceSkipped) alert(t("actualPriceNeedSql"));
   await recordActivity("external_update", item.itemName);
   closeModal();
   persist();
@@ -4045,6 +3903,21 @@ async function saveExternalSection(id, section) {
   }
   await recordActivity("external_update", `${item.itemName} — ${t(EXTERNAL_SECTIONS.find(([key]) => key === next)?.[1] || "sectionGeneral")}`);
   persist();
+}
+
+async function removeExternalMirrorsFromWarehouse() {
+  const ids = new Set((state.externalSupplies || []).map((item) => String(item.id)));
+  const mirrors = (state.supplyItems || []).filter(
+    (entry) => ids.has(String(entry.sourceId || "")) || ids.has(String(entry.id || ""))
+  );
+  for (const entry of mirrors) {
+    const result = await deleteSupply(entry.id);
+    if (result.error) {
+      notifyDbError(result.error);
+      return;
+    }
+    state.supplyItems = state.supplyItems.filter((item) => String(item.id) !== String(entry.id));
+  }
 }
 
 async function removeExternalSupply(id) {
@@ -4765,6 +4638,22 @@ document.getElementById("clinic-subnav").addEventListener("click", (e) => {
   document.querySelectorAll("#clinic-pages .subpage").forEach((p) => p.classList.remove("active"));
   const id = btn.dataset.clinic === "totals" ? "clinic-totals" : "clinic-" + btn.dataset.clinic;
   document.getElementById(id)?.classList.add("active");
+});
+
+document.getElementById("alert-bell")?.addEventListener("click", (e) => {
+  e.stopPropagation();
+  alertPanelOpen = !alertPanelOpen;
+  renderAlertCenter();
+});
+document.getElementById("alert-panel")?.addEventListener("click", async (e) => {
+  e.stopPropagation();
+  const disposeBtn = e.target.closest("[data-dispose-item]");
+  if (disposeBtn) await disposeItem(disposeBtn.dataset.disposeItem);
+});
+document.addEventListener("click", () => {
+  if (!alertPanelOpen) return;
+  alertPanelOpen = false;
+  renderAlertCenter();
 });
 
 document.getElementById("page-dashboard").addEventListener("click", async (e) => {
@@ -5498,6 +5387,7 @@ async function hydrateFromDatabase() {
   await mergeDuplicateClinicItems();
   await applyClinicDefaultThreshold();
   state.externalSupplies = cloudList(result.externalSupplies);
+  await removeExternalMirrorsFromWarehouse();
   state.activityLog = cloudList(result.activityLog);
   state.cleaningItems = cloudList(result.cleaningInventory);
   state.cleaningWithdrawals = cloudList(result.cleaningWithdrawals);
