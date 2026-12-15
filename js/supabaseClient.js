@@ -827,6 +827,7 @@ export function mapClinicStock(row) {
     minStock: "min_stock" in row ? Number(row.min_stock) || 0 : undefined,
     piecesPerBox: "pieces_per_box" in row ? Number(row.pieces_per_box) || 1 : undefined,
     openBoxes: "open_boxes" in row ? Number(row.open_boxes) || 0 : undefined,
+    section: "section" in row && row.section ? row.section : undefined,
   };
 }
 
@@ -867,6 +868,7 @@ function clinicStockPayload(row) {
     payload.pieces_per_box = Number.isFinite(piecesPerBox) && piecesPerBox > 0 ? piecesPerBox : 1;
   }
   if (clinicOpenReady) payload.open_boxes = countClinicOpen(row.openBoxes);
+  if (clinicSectionReady && row.section) payload.section = EXTERNAL_SECTION_IDS.has(row.section) ? row.section : "general";
   return payload;
 }
 
@@ -896,6 +898,7 @@ export async function fetchClinicInventory() {
 let clinicMinStockReady = null;
 let clinicPackReady = null;
 let clinicOpenReady = null;
+let clinicSectionReady = null;
 
 function countClinicOpen(value) {
   const count = Math.floor(Number(value));
@@ -923,12 +926,20 @@ export async function ensureClinicOpenColumn() {
   return clinicOpenReady === true;
 }
 
+export async function ensureClinicSectionColumn() {
+  if (clinicSectionReady != null) return clinicSectionReady;
+  const { error } = await supabase.from("clinic_inventory").select("section").limit(1);
+  clinicSectionReady = !error;
+  return clinicSectionReady === true;
+}
+
 export async function saveClinicStock(row) {
   const ready = await ensureClinicMinStockColumn();
   const packReady = await ensureClinicPackColumn();
   const openReady = await ensureClinicOpenColumn();
+  const sectionReady = await ensureClinicSectionColumn();
   const saved = await saveUuidRow("clinic_inventory", row, clinicStockPayload(row), mapClinicStock);
-  return { ...saved, minStockSkipped: !ready, packSkipped: !packReady, openSkipped: !openReady };
+  return { ...saved, minStockSkipped: !ready, packSkipped: !packReady, openSkipped: !openReady, sectionSkipped: !sectionReady };
 }
 
 export async function deleteClinicStock(id) {

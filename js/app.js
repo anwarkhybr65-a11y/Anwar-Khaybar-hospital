@@ -357,6 +357,7 @@ const I18N = {
     completeBox: "العلبة الكاملة",
     openBoxes: "العلب المفتوحة",
     openBoxesNeedSql: "شغّل ملف sql/add_open_boxes.sql مرة واحدة حتى تُحفظ العلب المفتوحة.",
+    clinicSectionNeedSql: "شغّل ملف sql/add_clinic_section.sql مرة واحدة حتى يُحفظ قسم الصنف في مخزون العيادة.",
     staffNoClinicItems: "لم تُضف أصناف لهذه العيادة بعد. الإضافة من حساب المسؤول أو النائب.",
     externalRequests: "طلبات خارجية",
     externalSupplies: "المستلزمات الخارجية",
@@ -681,6 +682,7 @@ const I18N = {
     completeBox: "Complete boxes",
     openBoxes: "Open boxes",
     openBoxesNeedSql: "Run sql/add_open_boxes.sql once so open boxes can be saved.",
+    clinicSectionNeedSql: "Run sql/add_clinic_section.sql once so the clinic item section can be saved.",
     staffNoClinicItems: "No items have been assigned to this clinic yet. An admin or deputy adds them.",
     externalRequests: "External requests",
     externalSupplies: "External supplies",
@@ -2696,6 +2698,7 @@ function renderArchive() {
 let requestTab = "external";
 let externalSection = "general";
 let externalCatalogSection = "general";
+let clinicStockSection = "general";
 
 function clinicRows(clinicId) {
   return (state.clinicStock || []).filter((row) => row.clinicId === clinicId && Number(row.quantity) > 0);
@@ -2784,10 +2787,11 @@ function renderStaffAlerts() {
 }
 
 function staffClinicQtyTable(rows) {
-  const headers = [t("itemName"), t("unitSize"), t("completeBox"), t("openBoxes"), t("expiryDate"), t("daysLeft"), ""];
+  const headers = [t("itemName"), t("unitSize"), t("externalSection"), t("completeBox"), t("openBoxes"), t("expiryDate"), t("daysLeft"), ""];
   const body = rows.map((row) => `<tr>
       <td>${escapeAttr(row.productName)}</td>
       <td>${escapeAttr(row.unit)}</td>
+      <td><select data-clinic-section="${escapeAttr(row.id)}">${externalSectionOptions(clinicItemSection(row))}</select></td>
       <td><input data-complete-qty type="number" min="0" step="1" value="${countUnits(row.quantity)}" /></td>
       <td><input data-open-qty type="number" min="0" step="1" value="${countUnits(row.openBoxes)}" /></td>
       <td><input data-clinic-expiry type="date" value="${escapeAttr(row.expiryDate || "")}" /></td>
@@ -2799,7 +2803,7 @@ function staffClinicQtyTable(rows) {
 
 function dispenseForm(clinicId) {
   if (!isDoctor() || clinicId !== sessionClinic()) return "";
-  const rows = clinicRows(clinicId);
+  const rows = clinicRows(clinicId).filter((row) => clinicItemSection(row) === clinicStockSection);
   if (!rows.length) return "";
   const options = rows.map((row) => `<option value="${escapeAttr(row.id)}">${escapeAttr(row.productName)} — ${Number(row.quantity) || 0}</option>`).join("");
   const note = state.dispensesMissing ? `<div class="clinic-alert">${t("warehouseKindNeedSql")}</div>` : "";
@@ -2817,17 +2821,22 @@ function renderClinicStock() {
   if (!panel) return;
   if (isStaff()) {
     if (title) title.textContent = t("myClinicStock");
-    const rows = clinicAssignedRows(sessionClinic());
+    const allRows = clinicAssignedRows(sessionClinic());
+    const rows = allRows.filter((row) => clinicItemSection(row) === clinicStockSection);
     const alerts = clinicRows(sessionClinic()).flatMap(clinicAlertLines);
-    const list = rows.length ? staffClinicQtyTable(rows) : `<p class="empty">${t("staffNoClinicItems")}</p>`;
+    const list = rows.length
+      ? staffClinicQtyTable(rows)
+      : `<p class="empty">${allRows.length ? t("noExternalSection") : t("staffNoClinicItems")}</p>`;
     panel.innerHTML = `
       ${alerts.map((line) => `<div class="clinic-alert">${escapeAttr(line)}</div>`).join("")}
       <div class="card">
         <h3>${t("addClinicItem")}</h3>
+        ${externalSectionNav(clinicStockSection, "data-clinic-section-tab")}
         <p class="empty">${t("staffQtyHint")}</p>
         <form class="form-grid" id="clinic-stock-form">
           <div><label>${t("itemName")}</label><input name="itemName" required /></div>
           <div><label>${t("unitSize")}</label><input name="unit" required /></div>
+          <div><label>${t("externalSection")}</label><select name="section">${externalSectionOptions(clinicStockSection)}</select></div>
           <div><label>${t("completeBox")}</label><input name="completeBoxes" type="number" min="0" step="1" value="0" /></div>
           <div><label>${t("openBoxes")}</label><input name="openBoxes" type="number" min="0" step="1" value="0" /></div>
           <div><label>${t("expiryDate")}</label><input name="expiryDate" type="date" /></div>
@@ -3104,6 +3113,7 @@ async function addStaffClinicItem(form) {
     row.piecesPerBox = piecesPerBox;
     row.expiryDate = expiryDate;
     row.openBoxes = openBoxes;
+    row.section = externalSectionOf({ section: data.get("section") });
     const saved = await saveClinicStock(row);
     if (saved?.row) Object.assign(row, saved.row, {
       productName,
@@ -3112,9 +3122,11 @@ async function addStaffClinicItem(form) {
       piecesPerBox,
       openBoxes: saved.row.openBoxes === undefined ? openBoxes : saved.row.openBoxes,
       expiryDate: saved.row.expiryDate === undefined ? expiryDate : saved.row.expiryDate,
+      section: saved.row.section || row.section,
     });
     if (saved?.packSkipped) alert(t("packNeedSql"));
     if (saved?.openSkipped) alert(t("openBoxesNeedSql"));
+    if (saved?.sectionSkipped && row.section !== "general") alert(t("clinicSectionNeedSql"));
   }
   await recordActivity("clinic_stock_add", `${clinicName(clinicId)} — ${productName} — ${quantity}`);
   form.reset();
@@ -3170,14 +3182,18 @@ async function saveStaffClinicQty(id) {
   const previous = Number(row.quantity) || 0;
   const previousOpen = countUnits(row.openBoxes);
   const previousExpiry = row.expiryDate || "";
+  const previousSection = row.section;
+  const section = externalSectionOf({ section: tr.querySelector("[data-clinic-section]")?.value });
   row.quantity = quantity;
   row.openBoxes = openBoxes;
   row.expiryDate = expiryDate;
+  row.section = section;
   const saved = await saveClinicStock(row);
   if (saved?.error) {
     row.quantity = previous;
     row.openBoxes = previousOpen;
     row.expiryDate = previousExpiry;
+    row.section = previousSection;
     notifyDbError(saved.error);
     return;
   }
@@ -3186,7 +3202,9 @@ async function saveStaffClinicQty(id) {
     openBoxes: saved.row.openBoxes === undefined ? openBoxes : saved.row.openBoxes,
     expiryDate: saved.row.expiryDate === undefined ? expiryDate : saved.row.expiryDate,
     piecesPerBox: saved.row.piecesPerBox === undefined ? row.piecesPerBox : saved.row.piecesPerBox,
+    section: saved.row.section || section,
   });
+  if (saved?.sectionSkipped) row.section = previousSection;
   if (saved?.openSkipped) alert(t("openBoxesNeedSql"));
   await recordActivity("clinic_stock_add", `${clinicName(sessionClinic())} — ${row.productName} — ${quantity} — ${row.expiryDate || t("noExpiry")}`);
   persist();
@@ -3216,6 +3234,18 @@ function clinicChoiceLabel(row) {
 function externalSectionOf(item) {
   const id = String(item?.section || "");
   return EXTERNAL_SECTIONS.some(([key]) => key === id) ? id : "general";
+}
+
+function clinicItemSection(row) {
+  const saved = String(row?.section || "");
+  if (saved && EXTERNAL_SECTIONS.some(([key]) => key === saved)) return saved;
+  const name = normalizeSearchText(row?.productName);
+  const linked = (state.externalSupplies || []).find(
+    (item) =>
+      (row?.productId && String(item.id) === String(row.productId)) ||
+      (name && normalizeSearchText(item.itemName) === name)
+  );
+  return linked ? externalSectionOf(linked) : "general";
 }
 
 function externalSectionOptions(selected) {
@@ -3455,7 +3485,8 @@ async function changeClinicStock(clinicId, productId, expiryDate, delta, meta) {
     const minStock = saved.row.minStock === undefined ? row.minStock : saved.row.minStock;
     const piecesPerBox = saved.row.piecesPerBox === undefined ? row.piecesPerBox : saved.row.piecesPerBox;
     const openBoxes = saved.row.openBoxes === undefined ? row.openBoxes : saved.row.openBoxes;
-    Object.assign(row, saved.row, { quantity: next, minStock, piecesPerBox, openBoxes });
+    const section = saved.row.section || row.section;
+    Object.assign(row, saved.row, { quantity: next, minStock, piecesPerBox, openBoxes, section });
   }
   return true;
 }
@@ -4893,7 +4924,46 @@ document.getElementById("page-clinic-list").addEventListener("click", async (e) 
   await removeClinicStock(button.dataset.delClinic);
 });
 
+document.getElementById("page-clinic-stock").addEventListener("change", async (e) => {
+  const select = e.target.closest("[data-clinic-section]");
+  if (!select || !isStaff()) return;
+  const row = clinicAssignedRows(sessionClinic()).find((item) => String(item.id) === String(select.dataset.clinicSection));
+  if (!row) return;
+  const next = externalSectionOf({ section: select.value });
+  const previous = row.section;
+  if (clinicItemSection(row) === next && previous) return;
+  row.section = next;
+  const saved = await saveClinicStock(row);
+  if (saved?.error) {
+    row.section = previous;
+    notifyDbError(saved.error);
+    persist();
+    return;
+  }
+  if (saved?.sectionSkipped) {
+    row.section = previous;
+    alert(t("clinicSectionNeedSql"));
+    persist();
+    return;
+  }
+  if (saved?.row) {
+    Object.assign(row, saved.row, {
+      section: saved.row.section || next,
+      quantity: row.quantity,
+      openBoxes: saved.row.openBoxes === undefined ? row.openBoxes : saved.row.openBoxes,
+      expiryDate: row.expiryDate,
+    });
+  }
+  persist();
+});
+
 document.getElementById("page-clinic-stock").addEventListener("click", async (e) => {
+  const sectionBtn = e.target.closest("[data-clinic-section-tab]");
+  if (sectionBtn) {
+    clinicStockSection = sectionBtn.dataset.clinicSectionTab;
+    renderClinicStock();
+    return;
+  }
   const printBtn = e.target.closest("[data-print-clinic]");
   if (printBtn) {
     printClinicStock(printBtn.dataset.printClinic);
