@@ -320,6 +320,7 @@ const I18N = {
     cheapest: "الأرخص",
     updatePrice: "تحديث السعر",
     edit: "تعديل",
+    cancel: "إلغاء",
     savePrice: "حفظ السعر",
     none: "لا يوجد",
     noSharedItems: "لا توجد أصناف مشتركة بين أكثر من مورد بعد.",
@@ -434,6 +435,7 @@ const I18N = {
     returnPendingAlert: "يوجد طلب إعادة إلى المستودع بانتظار القبول أو الرفض.",
     disposePendingAlert: "يوجد طلب إتلاف بانتظار القبول.",
     actClinicStockDelete: "حذف صنف من مخزون العيادة",
+    actClinicStockRename: "تعديل اسم صنف في مخزون العيادة",
   },
   en: {
     hospitalName: "Anwar Khaybar Hospital",
@@ -647,6 +649,7 @@ const I18N = {
     cheapest: "Cheapest",
     updatePrice: "Update price",
     edit: "Edit",
+    cancel: "Cancel",
     savePrice: "Save price",
     none: "None",
     noSharedItems: "No items are offered by more than one supplier yet.",
@@ -761,6 +764,7 @@ const I18N = {
     returnPendingAlert: "A return-to-warehouse request is waiting for acceptance or rejection.",
     disposePendingAlert: "A disposal request is waiting for acceptance.",
     actClinicStockDelete: "Delete a clinic inventory item",
+    actClinicStockRename: "Rename a clinic inventory item",
   },
 };
 
@@ -2559,6 +2563,7 @@ function activityActionLabel(action) {
     clinic_names: "actClinicNames",
     clinic_stock_add: "actClinicStockAdd",
     clinic_stock_delete: "actClinicStockDelete",
+    clinic_stock_rename: "actClinicStockRename",
     user_create: "actUserCreate",
     user_ban: "actUserBan",
     user_unban: "actUserUnban",
@@ -2699,22 +2704,35 @@ function clinicAlertLines(row) {
   return lines;
 }
 
-function clinicTable(rows, allowDelete) {
+function clinicTable(rows, allowDelete, allowRename) {
   const showLimit = !isStaff();
   const headers = [t("itemName"), t("unitSize"), t("completeBox"), t("openBoxes")];
   if (showLimit) headers.push(t("minStock"));
   headers.push(t("expiryDate"), t("daysLeft"));
   if (canSeePrices()) headers.push(t("price"));
-  if (allowDelete) headers.push("");
+  if (allowDelete || allowRename) headers.push("");
   const body = rows.map((row) => {
     const limit = showLimit ? `<td>${clinicAlertLimit(row)}</td>` : "";
     const price = canSeePrices() ? `<td>${catalogPrice(row.productId)}</td>` : "";
-    const remove = allowDelete
-      ? `<td><button class="btn btn-sm btn-danger" type="button" data-del-clinic="${escapeAttr(row.id)}">${t("deleteVendor")}</button></td>`
-      : "";
+    const actions = [];
+    if (allowRename) {
+      actions.push(`<button class="btn btn-sm btn-navy" type="button" data-edit-clinic-name="${escapeAttr(row.id)}">${t("edit")}</button>`);
+    }
+    if (allowDelete) {
+      actions.push(`<button class="btn btn-sm btn-danger" type="button" data-del-clinic="${escapeAttr(row.id)}">${t("deleteVendor")}</button>`);
+    }
+    const remove = actions.length ? `<td class="row-actions">${actions.join(" ")}</td>` : "";
+    const name = allowRename
+      ? `<span data-clinic-name-label>${escapeAttr(row.productName)}</span>
+         <form class="name-edit" data-clinic-rename="${escapeAttr(row.id)}" hidden>
+           <input name="productName" value="${escapeAttr(row.productName)}" required />
+           <button class="btn btn-sm btn-primary" type="submit">${t("saveItem")}</button>
+           <button class="btn btn-sm" type="button" data-cancel-clinic-name>${t("cancel")}</button>
+         </form>`
+      : escapeAttr(row.productName);
     const complete = countUnits(row.quantity);
     return `<tr>
-      <td>${escapeAttr(row.productName)}</td>
+      <td>${name}</td>
       <td>${escapeAttr(row.unit)}</td>
       <td class="${isBelowStockAlert(complete, clinicAlertLimit(row)) ? "stock-low" : ""}">${complete}</td>
       <td>${countUnits(row.openBoxes)}</td>
@@ -2818,7 +2836,7 @@ function renderClinicItemList() {
     const rows = clinicAssignedRows(clinic.id);
     return `<div class="card table-wrap">
       <h3>${escapeAttr(clinicName(clinic.id))}</h3>
-      ${rows.length ? clinicTable(rows, true) : `<p class="empty">${t("noData")}</p>`}
+      ${rows.length ? clinicTable(rows, true, true) : `<p class="empty">${t("noData")}</p>`}
     </div>`;
   }).join("");
   panel.innerHTML = `
@@ -3151,6 +3169,43 @@ async function saveStaffClinicQty(id) {
   if (saved?.sectionSkipped) row.section = previousSection;
   if (saved?.openSkipped) alert(t("openBoxesNeedSql"));
   await recordActivity("clinic_stock_add", `${clinicName(sessionClinic())} — ${row.productName} — ${quantity} — ${row.expiryDate || t("noExpiry")}`);
+  persist();
+}
+
+async function renameClinicItem(id, productName) {
+  if (!isManager()) return;
+  const row = (state.clinicStock || []).find((item) => String(item.id) === String(id));
+  const next = String(productName || "").trim();
+  if (!row || !next) return;
+  if (itemNameKey(next) === itemNameKey(row.productName)) {
+    persist();
+    return;
+  }
+  const duplicate = clinicAssignedRows(row.clinicId).some(
+    (item) => String(item.id) !== String(row.id) && itemNameKey(item.productName) === itemNameKey(next)
+  );
+  if (duplicate) {
+    alert(t("clinicItemExists"));
+    return;
+  }
+  const previous = row.productName;
+  row.productName = next;
+  const saved = await saveClinicStock(row);
+  if (saved?.error || !saved?.row) {
+    row.productName = previous;
+    notifyDbError(saved?.error);
+    persist();
+    return;
+  }
+  Object.assign(row, saved.row, {
+    productName: next,
+    quantity: row.quantity,
+    openBoxes: saved.row.openBoxes === undefined ? row.openBoxes : saved.row.openBoxes,
+    expiryDate: saved.row.expiryDate === undefined ? row.expiryDate : saved.row.expiryDate,
+    section: saved.row.section || row.section,
+    piecesPerBox: saved.row.piecesPerBox === undefined ? row.piecesPerBox : saved.row.piecesPerBox,
+  });
+  await recordActivity("clinic_stock_rename", `${clinicName(row.clinicId)} — ${previous} — ${next}`);
   persist();
 }
 
@@ -4802,12 +4857,42 @@ document.getElementById("page-clinic-stock").addEventListener("submit", async (e
 });
 
 document.getElementById("page-clinic-list").addEventListener("submit", async (e) => {
+  const rename = e.target.closest("[data-clinic-rename]");
+  if (rename) {
+    e.preventDefault();
+    await renameClinicItem(rename.dataset.clinicRename, rename.productName.value);
+    return;
+  }
   if (e.target.id !== "clinic-list-form") return;
   e.preventDefault();
   await assignClinicItem(e.target);
 });
 
 document.getElementById("page-clinic-list").addEventListener("click", async (e) => {
+  const edit = e.target.closest("[data-edit-clinic-name]");
+  if (edit) {
+    const tr = edit.closest("tr");
+    const label = tr?.querySelector("[data-clinic-name-label]");
+    const form = tr?.querySelector("[data-clinic-rename]");
+    if (!tr || !label || !form) return;
+    label.hidden = true;
+    edit.hidden = true;
+    form.hidden = false;
+    form.productName.focus();
+    form.productName.select();
+    return;
+  }
+  const cancel = e.target.closest("[data-cancel-clinic-name]");
+  if (cancel) {
+    const tr = cancel.closest("tr");
+    const label = tr?.querySelector("[data-clinic-name-label]");
+    const form = tr?.querySelector("[data-clinic-rename]");
+    const editButton = tr?.querySelector("[data-edit-clinic-name]");
+    if (label) label.hidden = false;
+    if (form) form.hidden = true;
+    if (editButton) editButton.hidden = false;
+    return;
+  }
   const button = e.target.closest("[data-del-clinic]");
   if (!button) return;
   await removeClinicStock(button.dataset.delClinic);

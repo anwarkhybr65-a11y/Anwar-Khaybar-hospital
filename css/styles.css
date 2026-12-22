@@ -133,6 +133,8 @@ textarea { min-height: 84px; resize: vertical; }
 .btn-gold { background: #f8efd4; color: #7a5b08; }
 .btn-block { width: 100%; margin-top: 12px; }
 .btn-sm { padding: 7px 10px; font-size: 0.85rem; }
+.name-edit { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.name-edit input { min-width: 180px; }
 
 .app { display: none; min-height: 100%; }
 .app.visible { display: grid; grid-template-columns: 260px 1fr; }
