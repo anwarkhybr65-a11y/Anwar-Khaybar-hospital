@@ -228,7 +228,15 @@ const I18N = {
     archive: "أرشيف",
     archiveWithdrawals: "ملفات السحوبات",
     archivePrices: "سجل الأسعار",
-    archiveCharts: "الرسوم البيانية",
+    archiveCharts: "أرشيف تقارير المسحوبات",
+    archiveRequests: "الطلبات السابقة",
+    searchProduct: "ابحث باسم المنتج",
+    allClinics: "كل العيادات",
+    goToItem: "الانتقال",
+    requestDate: "تاريخ الطلب",
+    printClinicRequests: "طباعة طلبات العيادة",
+    currentMonthRequests: "طلبات الشهر الحالي",
+    withdrawalPie: "مسحوبات الشهر",
     activityLog: "سجل العمليات",
     activityTime: "الساعة",
     activityAction: "العملية",
@@ -557,7 +565,15 @@ const I18N = {
     archive: "Archive",
     archiveWithdrawals: "Withdrawal files",
     archivePrices: "Price history",
-    archiveCharts: "Charts",
+    archiveCharts: "Withdrawal report archive",
+    archiveRequests: "Previous requests",
+    searchProduct: "Search by product name",
+    allClinics: "All clinics",
+    goToItem: "Go to item",
+    requestDate: "Request date",
+    printClinicRequests: "Print clinic requests",
+    currentMonthRequests: "Current month requests",
+    withdrawalPie: "This month withdrawals",
     activityLog: "Activity log",
     activityTime: "Time",
     activityAction: "Action",
@@ -930,6 +946,11 @@ function openPage(page) {
   document.querySelectorAll(".nav-btn").forEach((b) => b.classList.toggle("active", b.dataset.page === page));
   document.querySelectorAll(".page").forEach((p) => p.classList.remove("active"));
   document.getElementById("page-" + page)?.classList.add("active");
+  if (page === "clinic-stock") renderClinicStock();
+  if (page === "requests") renderRequests();
+  if (page === "warehouse") renderWarehouse();
+  if (page === "cleaning") renderCleaning();
+  if (page === "archive") renderArchive();
   if (page === "archive" && document.getElementById("archive-charts")?.classList.contains("active")) {
     requestAnimationFrame(() => renderArchiveCharts());
   }
@@ -1440,9 +1461,16 @@ function monthLabel(monthNum) {
 
 let archiveYear = null;
 let archiveMonth = null;
+let archiveRequestYear = null;
+let archiveRequestMonth = null;
+let archiveReportYear = null;
+let archiveReportMonth = null;
 let consumptionChart;
 let consumptionClinic = "ahmed";
 let warehouseView = "dental";
+let managerClinicId = "";
+let requestClinicId = "";
+let alertView = "";
 
 function supplyRows(items, includeStock) {
   return items.map((item) => {
@@ -1487,40 +1515,125 @@ function renderSupplyCategory() {
 
 let alertPanelOpen = false;
 
+function sectionName(id) {
+  const row = EXTERNAL_SECTIONS.find(([key]) => key === id);
+  return row ? t(row[1]) : t("sectionGeneral");
+}
+
+function clinicBoxTotal(row) {
+  return countUnits(row?.quantity) + countUnits(row?.openBoxes);
+}
+
+function clinicNeedsStockAlert(row) {
+  const closed = countUnits(row?.quantity);
+  const open = countUnits(row?.openBoxes);
+  const total = closed + open;
+  if (total <= 0) return false;
+  if (closed === 1 && open === 1) return true;
+  return total < 2;
+}
+
+function clinicHasExpiryAlert(row) {
+  if (clinicBoxTotal(row) <= 0) return false;
+  const days = daysUntil(row.expiryDate);
+  if (days == null) return false;
+  return days < 0 || withinTwoMonths(row.expiryDate);
+}
+
+function alertGoButton(attrs) {
+  const data = Object.entries(attrs)
+    .map(([key, value]) => `data-${key}="${escapeAttr(value)}"`)
+    .join(" ");
+  return `<button class="btn btn-sm btn-navy" type="button" data-alert-go ${data}>${t("goToItem")}</button>`;
+}
+
+function alertItemRow(name, detail, section, goHtml, extra = "") {
+  return `<div class="alert-item">
+    <div><strong>${escapeAttr(name)}</strong><br /><small>${escapeAttr(section)}</small>${detail ? `<br />${escapeAttr(detail)}` : ""}</div>
+    <div>${extra}${goHtml}</div>
+  </div>`;
+}
+
+function clinicAlertRows(kind) {
+  const clinics = isStaff() ? CLINICS.filter((clinic) => clinic.id === sessionClinic()) : CLINICS;
+  const rows = [];
+  clinics.forEach((clinic) => {
+    clinicAssignedRows(clinic.id).forEach((row) => {
+      const low = kind === "low" && clinicNeedsStockAlert(row);
+      const expiry = kind === "expiry" && clinicHasExpiryAlert(row);
+      if (!low && !expiry) return;
+      const section = `${clinicName(clinic.id)} — ${sectionName(clinicItemSection(row))}`;
+      const detail = low
+        ? `${countUnits(row.quantity)} ${t("completeBox")} · ${countUnits(row.openBoxes)} ${t("openBoxes")}`
+        : daysLabel(row.expiryDate);
+      rows.push(alertItemRow(
+        row.productName,
+        detail,
+        section,
+        alertGoButton({ "go-page": "clinic-stock", "go-clinic": clinic.id, "go-section": clinicItemSection(row) })
+      ));
+    });
+  });
+  return rows;
+}
+
+function managerLowAlertRows() {
+  const warehouse = lowStockItems()
+    .slice()
+    .sort((a, b) => trackedStock(a) - trackedStock(b))
+    .map((item) => alertItemRow(
+      item.itemName,
+      formatPack(trackedStock(item), item.piecesPerBox),
+      warehouseName(itemWarehouse(item)),
+      alertGoButton({ "go-page": "warehouse", "go-warehouse": itemWarehouse(item) })
+    ));
+  const cleaning = lowCleaningItems().map((item) => alertItemRow(
+    item.itemName,
+    String(Number(item.stock) || 0),
+    t("cleaningWarehouse"),
+    alertGoButton({ "go-page": "cleaning" })
+  ));
+  return clinicAlertRows("low").concat(warehouse, cleaning);
+}
+
+function managerExpiryAlertRows() {
+  const warehouse = expiryItems().map((item) => alertItemRow(
+    item.itemName,
+    daysLabel(item.expiryDate),
+    warehouseName(itemWarehouse(item)),
+    alertGoButton({ "go-page": "warehouse", "go-warehouse": itemWarehouse(item) }),
+    `<button class="btn btn-sm btn-danger" type="button" data-dispose-item="${escapeAttr(item.id)}">${t("dispose")}</button> `
+  ));
+  return clinicAlertRows("expiry").concat(warehouse);
+}
+
 function renderAlertCenter() {
   const bell = document.getElementById("alert-bell");
   const badge = document.getElementById("alert-count");
   const panel = document.getElementById("alert-panel");
   if (!bell || !badge || !panel) return;
-  const low = isManager() ? lowStockItems().slice().sort((a, b) => trackedStock(a) - trackedStock(b)) : [];
-  const expiring = isManager() ? expiryItems() : [];
-  const cleaningLow = isManager() ? lowCleaningItems() : [];
-  const staffLines = isStaff() ? clinicRows(sessionClinic()).flatMap(clinicAlertLines) : [];
-  const count = isStaff() ? staffLines.length : low.length + expiring.length + cleaningLow.length;
+  const lowRows = isManager() ? managerLowAlertRows() : clinicAlertRows("low");
+  const expiryRows = isManager() ? managerExpiryAlertRows() : clinicAlertRows("expiry");
+  const count = lowRows.length + expiryRows.length;
   badge.hidden = count < 1;
   badge.textContent = String(count);
   bell.setAttribute("aria-expanded", alertPanelOpen ? "true" : "false");
   bell.setAttribute("aria-label", `${t("alertsTitle")} ${count}`);
   panel.hidden = !alertPanelOpen;
   if (!alertPanelOpen) return;
-  if (!count) {
-    panel.innerHTML = `<h3>${t("alertsTitle")}</h3><p class="empty">${t("alertsEmpty")}</p>`;
+  if (!alertView) {
+    panel.innerHTML = `<h3>${t("alertsTitle")}</h3>
+      <div class="alert-choices">
+        <button class="alert-choice" type="button" data-alert-view="low">📦<br />${t("lowStockCard")}<br /><small>${lowRows.length}</small></button>
+        <button class="alert-choice" type="button" data-alert-view="expiry">⏳<br />${t("expiryCard")}<br /><small>${expiryRows.length}</small></button>
+      </div>`;
     return;
   }
-  if (isStaff()) {
-    panel.innerHTML = `<h3>${t("alertsTitle")}</h3><ul>${staffLines.map((line) => `<li>${escapeAttr(line)}</li>`).join("")}</ul>`;
-    return;
-  }
-  const stockRows = low.map((item) => {
-    const qty = trackedStock(item);
-    return `<li>${escapeAttr(t("lowStockItem").replace("{name}", item.itemName).replace("{qty}", formatPack(qty, item.piecesPerBox)))}</li>`;
-  }).join("");
-  const expiryRows = expiring.map((item) => `<li>${escapeAttr(item.itemName)} — ${daysLabel(item.expiryDate)} <button class="btn btn-sm btn-danger" type="button" data-dispose-item="${escapeAttr(item.id)}">${t("dispose")}</button></li>`).join("");
-  const cleaningRows = cleaningLow.map((item) => `<li>${escapeAttr(item.itemName)} — ${Number(item.stock) || 0}</li>`).join("");
-  panel.innerHTML = `<h3>${t("alertsTitle")}</h3>
-    ${low.length ? `<h3>${t("lowStockCard")}</h3><ul>${stockRows}</ul>` : ""}
-    ${expiring.length ? `<h3>${t("expiryCard")}</h3><ul>${expiryRows}</ul>` : ""}
-    ${cleaningLow.length ? `<h3>${t("cleaningLowCard")}</h3><ul>${cleaningRows}</ul>` : ""}`;
+  const rows = alertView === "expiry" ? expiryRows : lowRows;
+  const title = alertView === "expiry" ? t("expiryCard") : t("lowStockCard");
+  panel.innerHTML = `<button class="btn btn-ghost" type="button" data-alert-view="">${t("back")}</button>
+    <h3>${title}</h3>
+    ${rows.length ? rows.join("") : `<p class="empty">${t("alertsEmpty")}</p>`}`;
 }
 
 function renderDashboardAlerts() {
@@ -2132,10 +2245,66 @@ function inRange(dateStr, days) {
   return d >= from && d <= now;
 }
 
+function localMonthKey(date = new Date()) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+}
+
 function reportRows(kind) {
-  const days = kind === "weekly" ? 7 : kind === "yearly" ? 365 : 30;
-  const list = state.withdrawals.filter((w) => inRange(w.date, days));
-  return { days, list };
+  if (kind === "weekly") {
+    const list = state.withdrawals.filter((w) => inRange(w.date, 7));
+    return { days: 7, list };
+  }
+  if (kind === "yearly") {
+    const year = String(new Date().getFullYear());
+    const list = state.withdrawals.filter((w) => String(w.date || "").startsWith(year));
+    return { days: 365, list };
+  }
+  const month = localMonthKey();
+  const list = state.withdrawals.filter((w) => String(w.date || "").startsWith(month));
+  return { days: 30, list };
+}
+
+function withdrawalShares(list) {
+  const shares = new Map();
+  (list || []).forEach((row) => {
+    const key = row.productName || "";
+    shares.set(key, (shares.get(key) || 0) + (Number(row.quantity) || 0));
+  });
+  return [...shares.entries()]
+    .map(([label, value]) => ({ label, value }))
+    .filter((row) => row.value > 0)
+    .sort((a, b) => b.value - a.value);
+}
+
+function pieSvg(shares) {
+  const size = 220;
+  const cx = 110;
+  const cy = 110;
+  const r = 92;
+  const total = shares.reduce((sum, row) => sum + row.value, 0);
+  if (!total) return `<p class="empty">${t("noData")}</p>`;
+  const colors = chartColors();
+  let angle = -Math.PI / 2;
+  const slices = shares.map((row, index) => {
+    const sweep = (row.value / total) * Math.PI * 2;
+    const start = angle;
+    const end = angle + sweep;
+    angle = end;
+    const large = sweep > Math.PI ? 1 : 0;
+    const x1 = cx + r * Math.cos(start);
+    const y1 = cy + r * Math.sin(start);
+    const x2 = cx + r * Math.cos(end);
+    const y2 = cy + r * Math.sin(end);
+    const mid = start + sweep / 2;
+    const lx = cx + (shares.length === 1 ? 0 : r * 0.58) * Math.cos(mid);
+    const ly = cy + (shares.length === 1 ? 0 : r * 0.58) * Math.sin(mid);
+    const path = shares.length === 1
+      ? `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${colors[index % colors.length]}" />`
+      : `<path d="M ${cx} ${cy} L ${x1} ${y1} A ${r} ${r} 0 ${large} 1 ${x2} ${y2} Z" fill="${colors[index % colors.length]}" />`;
+    return `${path}<text x="${lx}" y="${ly}" text-anchor="middle" dominant-baseline="middle" fill="#fff" font-size="15" font-weight="700">${row.value}</text>`;
+  }).join("");
+  const legend = shares.map((row, index) => `<div><span style="display:inline-block;width:10px;height:10px;background:${colors[index % colors.length]}"></span> ${escapeAttr(row.label)}: ${row.value}</div>`).join("");
+  return `<div class="report-chart"><svg viewBox="0 0 ${size} ${size}" width="6cm" height="6cm" role="img" aria-label="${escapeAttr(t("withdrawalPie"))}">${slices}</svg><div class="pie-legend">${legend}</div></div>`;
 }
 
 function reportLabel(kind) {
@@ -2194,6 +2363,7 @@ function showReport(kind, clinicId) {
     </tr>`
   );
   const title = `${t("reportTitle")} ${label} — ${clinicName(clinicId)}`;
+  const chart = kind === "monthly" ? `<h3>${t("withdrawalPie")}</h3>${pieSvg(withdrawalShares(items))}` : "";
   const payload = {
     title,
     reportType: kind,
@@ -2218,6 +2388,7 @@ function showReport(kind, clinicId) {
       <h3>${clinic ? clinicName(clinic.id) : ""}</h3>
       ${table([t("itemName"), t("date"), t("quantity"), t("requester"), t("amount")], rows)}
       <p><strong>${t("clinicTotal")}:</strong> ${sum} ${t("currency")}</p>
+      ${chart}
     </div>
   `);
   document.getElementById("report-print").onclick = () => printHtml(document.getElementById("report-print-area").innerHTML, title);
@@ -2243,7 +2414,7 @@ function printHtml(inner, title) {
   const w = window.open("", "_blank", "width=900,height=900");
   if (!w) return;
   w.document.write(`<!DOCTYPE html><html lang="${state.lang}" dir="${dir}"><head><meta charset="UTF-8" /><title>${title}</title>
-    <style>body{font-family:"Segoe UI",Tahoma,sans-serif;padding:24px} table{width:100%;border-collapse:collapse} th,td{border:1px solid #ccc;padding:8px;text-align:start}</style>
+    <style>body{font-family:"Segoe UI",Tahoma,sans-serif;padding:24px} table{width:100%;border-collapse:collapse} th,td{border:1px solid #ccc;padding:8px;text-align:start} .report-chart{margin-top:18px} .report-chart svg{width:6cm;height:6cm;display:block} .pie-legend{margin-top:8px;font-size:13px}</style>
     </head><body><h1>${title}</h1>${inner}</body></html>`);
   w.document.close();
   w.focus();
@@ -2450,19 +2621,88 @@ function consumptionRows(clinicId) {
   }).sort((a, b) => b.monthQty - a.monthQty || a.name.localeCompare(b.name, "ar"));
 }
 
+function archivedWithdrawals() {
+  const current = localMonthKey();
+  return (state.withdrawals || []).filter((row) => {
+    const month = String(row.date || "").slice(0, 7);
+    return month && month !== current;
+  });
+}
+
+function fillRequestArchiveClinic() {
+  const select = document.getElementById("request-archive-clinic");
+  if (!select) return;
+  const current = select.value;
+  select.innerHTML = `<option value="">${t("allClinics")}</option>${CLINICS.map((clinic) => `<option value="${escapeAttr(clinic.id)}">${escapeAttr(clinicName(clinic.id))}</option>`).join("")}`;
+  if ([...select.options].some((option) => option.value === current)) select.value = current;
+}
+
+function requestArchiveMatches(row) {
+  const product = normalizeSearchText(document.getElementById("request-archive-product")?.value || "");
+  const clinicId = document.getElementById("request-archive-clinic")?.value || "";
+  if (clinicId && row.clinicId !== clinicId) return false;
+  if (product && !normalizeSearchText(row.productName).includes(product)) return false;
+  return true;
+}
+
+function requestArchiveTable(list) {
+  const rows = list.map((row) => `<tr>
+    <td>${escapeAttr(clinicName(row.clinicId))}</td>
+    <td>${escapeAttr(requestKindLabel(row.kind))}</td>
+    <td>${escapeAttr(row.productName)}</td>
+    <td>${Number(row.quantity) || 0}</td>
+    <td>${escapeAttr(requestDay(row))}</td>
+    <td>${escapeAttr(row.note || "")}</td>
+    <td>${escapeAttr(requestStatusLabel(row.status))}</td>
+  </tr>`);
+  return table([t("clinic"), t("requestKind"), t("itemName"), t("quantity"), t("requestDate"), t("requestNote"), t("requestStatus")], rows);
+}
+
+function renderArchivePreviousRequests() {
+  const box = document.getElementById("archive-requests-files");
+  if (!box || !canSeePrices()) return;
+  fillRequestArchiveClinic();
+  const product = (document.getElementById("request-archive-product")?.value || "").trim();
+  const clinicId = document.getElementById("request-archive-clinic")?.value || "";
+  const all = (state.requests || []).slice().sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
+  if (product || clinicId) {
+    const list = all.filter(requestArchiveMatches);
+    box.innerHTML = list.length ? requestArchiveTable(list) : `<p class="empty">${t("noData")}</p>`;
+    return;
+  }
+  if (!archiveRequestYear) {
+    const years = [...new Set(all.map((row) => requestDay(row).slice(0, 4)).filter(Boolean))].sort().reverse();
+    box.innerHTML = years.length
+      ? `<h3>${t("archiveRequests")}</h3><div class="archive-files">${years.map((year) => {
+          const count = all.filter((row) => requestDay(row).startsWith(year)).length;
+          return `<button class="archive-file" type="button" data-req-year="${year}">📁 ${year}<small>${count}</small></button>`;
+        }).join("")}</div>`
+      : `<p class="empty">${t("noData")}</p>`;
+    return;
+  }
+  if (!archiveRequestMonth) {
+    const months = [...new Set(all.filter((row) => requestDay(row).startsWith(archiveRequestYear)).map((row) => requestDay(row).slice(5, 7)).filter(Boolean))].sort();
+    box.innerHTML = `<button class="btn btn-ghost" type="button" data-req-back="year">${t("back")}</button>
+      <h3>${t("yearFile")} ${archiveRequestYear}</h3>
+      <div class="archive-files">${months.map((month) => {
+        const count = all.filter((row) => requestDay(row).startsWith(`${archiveRequestYear}-${month}`)).length;
+        return `<button class="archive-file" type="button" data-req-month="${month}">📄 ${monthLabel(Number(month))}<small>${count}</small></button>`;
+      }).join("")}</div>`;
+    return;
+  }
+  const list = all.filter((row) => requestDay(row).startsWith(`${archiveRequestYear}-${archiveRequestMonth}`));
+  box.innerHTML = `<button class="btn btn-ghost" type="button" data-req-back="month">${t("back")}</button>
+    <h3>${monthLabel(Number(archiveRequestMonth))} ${archiveRequestYear}</h3>
+    ${list.length ? requestArchiveTable(list) : `<p class="empty">${t("noData")}</p>`}`;
+}
+
 function renderArchiveCharts() {
   const box = document.getElementById("archive-charts-print");
   if (!box || !canSeePrices()) return;
+  const rows = archivedWithdrawals();
   const clinicId = CLINICS.some((clinic) => clinic.id === consumptionClinic) ? consumptionClinic : CLINICS[0].id;
   consumptionClinic = clinicId;
   const tabs = CLINICS.map((clinic) => `<button class="subnav-btn ${clinic.id === clinicId ? "active" : ""}" type="button" data-consumption-clinic="${clinic.id}">${escapeAttr(clinicName(clinic.id))}</button>`).join("");
-  const withdrawals = (state.withdrawals || []).filter((row) => row.clinicId === clinicId);
-  const shares = new Map();
-  withdrawals.forEach((row) => {
-    const key = row.productName || "";
-    shares.set(key, (shares.get(key) || 0) + (Number(row.quantity) || 0));
-  });
-  const labels = [...shares.keys()];
   const usage = consumptionRows(clinicId);
   const usageRows = usage.map((row) => `<tr>
     <td>${escapeAttr(row.name)}</td>
@@ -2473,7 +2713,7 @@ function renderArchiveCharts() {
     <td>${row.weekValue} ${t("currency")}</td>
     <td>${row.monthValue} ${t("currency")}</td>
   </tr>`);
-  const archive = (state.dispenses || [])
+  const dispenseArchive = (state.dispenses || [])
     .filter((row) => row.clinicId === clinicId)
     .map((row) => `<tr>
       <td>${escapeAttr(row.date)}</td>
@@ -2483,23 +2723,54 @@ function renderArchiveCharts() {
       <td class="archive-delete-col"><button class="btn btn-sm btn-danger" type="button" data-del-dispense="${escapeAttr(row.id)}">${t("deleteVendor")}</button></td>
     </tr>`);
   const note = state.dispensesMissing ? `<div class="clinic-alert">${t("warehouseKindNeedSql")}</div>` : "";
+  let files = "";
+  if (!archiveReportYear) {
+    const years = [...new Set(rows.map((row) => String(row.date || "").slice(0, 4)).filter(Boolean))].sort().reverse();
+    files = years.length
+      ? `<div class="archive-files">${years.map((year) => {
+          const count = rows.filter((row) => String(row.date || "").startsWith(year)).length;
+          return `<button class="archive-file" type="button" data-report-year="${year}">📁 ${year}<small>${count}</small></button>`;
+        }).join("")}</div>`
+      : `<p class="empty">${t("noData")}</p>`;
+  } else if (!archiveReportMonth) {
+    const months = [...new Set(rows.filter((row) => String(row.date || "").startsWith(archiveReportYear)).map((row) => String(row.date || "").slice(5, 7)).filter(Boolean))].sort();
+    const yearRows = rows.filter((row) => String(row.date || "").startsWith(archiveReportYear) && row.clinicId === clinicId);
+    files = `<button class="btn btn-ghost" type="button" data-report-back="year">${t("back")}</button>
+      <h3>${t("yearFile")} ${archiveReportYear}</h3>
+      <div class="subnav">${tabs}</div>
+      <div class="card"><h3>${t("reportYearly")} — ${escapeAttr(clinicName(clinicId))}</h3>${pieSvg(withdrawalShares(yearRows))}</div>
+      <div class="archive-files">${months.map((month) => {
+        const count = rows.filter((row) => String(row.date || "").startsWith(`${archiveReportYear}-${month}`)).length;
+        return `<button class="archive-file" type="button" data-report-month="${month}">📄 ${monthLabel(Number(month))}<small>${count}</small></button>`;
+      }).join("")}</div>`;
+  } else {
+    const list = rows.filter((row) => String(row.date || "").startsWith(`${archiveReportYear}-${archiveReportMonth}`) && row.clinicId === clinicId);
+    const body = list.map((row) => `<tr>
+      <td>${escapeAttr(row.productName)}</td>
+      <td>${escapeAttr(row.date)}</td>
+      <td>${row.quantity}</td>
+      <td>${escapeAttr(row.requester || "")}</td>
+      <td>${Number(row.quantity) * Number(row.unitPrice)} ${t("currency")}</td>
+    </tr>`);
+    files = `<button class="btn btn-ghost" type="button" data-report-back="month">${t("back")}</button>
+      <h3>${monthLabel(Number(archiveReportMonth))} ${archiveReportYear} — ${escapeAttr(clinicName(clinicId))}</h3>
+      <div class="subnav">${tabs}</div>
+      <div class="card table-wrap">${list.length ? table([t("itemName"), t("date"), t("quantity"), t("requester"), t("amount")], body) : `<p class="empty">${t("noData")}</p>`}</div>
+      <div class="card"><h3>${t("withdrawalPie")}</h3>${pieSvg(withdrawalShares(list))}</div>`;
+  }
   box.innerHTML = `${note}
-    <div class="subnav">${tabs}</div>
+    <div class="card">${files}</div>
     <div class="consumption-layout">
-      <div class="card">
-        <h3>${t("pieWithdrawals")} — ${escapeAttr(clinicName(clinicId))}</h3>
-        <canvas id="consumption-chart" height="220"></canvas>
-      </div>
       <div class="card table-wrap">
-        <h3>${t("dispense")}</h3>
+        <h3>${t("dispense")} — ${escapeAttr(clinicName(clinicId))}</h3>
+        <div class="subnav">${tabs}</div>
         ${usageRows.length ? table([t("itemName"), t("onHand"), t("weeklyDispense"), t("monthlyDispense"), t("expectedDays"), t("weeklyValue"), t("monthlyValue")], usageRows) : `<p class="empty">${t("noData")}</p>`}
       </div>
     </div>
     <div class="card table-wrap">
       <h3>${t("consumptionArchive")}</h3>
-      ${archive.length ? table([t("date"), t("itemName"), t("quantity"), t("amount"), ""], archive) : `<p class="empty">${t("noData")}</p>`}
+      ${dispenseArchive.length ? table([t("date"), t("itemName"), t("quantity"), t("amount"), ""], dispenseArchive) : `<p class="empty">${t("noData")}</p>`}
     </div>`;
-  drawConsumptionChart(labels, labels.map((label) => shares.get(label)));
 }
 
 function drawConsumptionChart(labels, values) {
@@ -2651,6 +2922,7 @@ function renderArchive() {
   renderArchiveWithdrawals();
   renderArchivePrices();
   renderArchiveInputs();
+  renderArchivePreviousRequests();
   renderArchiveCharts();
   renderActivityLog();
 }
@@ -2695,8 +2967,8 @@ function clinicAlertLimit(row) {
 
 function clinicAlertLines(row) {
   const lines = [];
-  if (isBelowStockAlert(row.quantity, clinicAlertLimit(row))) {
-    lines.push(t("lowClinicStock").replace("{name}", row.productName).replace("{qty}", row.quantity));
+  if (clinicNeedsStockAlert(row)) {
+    lines.push(t("lowClinicStock").replace("{name}", row.productName).replace("{qty}", clinicBoxTotal(row)));
   }
   const days = daysUntil(row.expiryDate);
   if (days != null && days < 0) lines.push(t("clinicExpiredAlert").replace("{name}", row.productName));
@@ -2734,7 +3006,7 @@ function clinicTable(rows, allowDelete, allowRename) {
     return `<tr>
       <td>${name}</td>
       <td>${escapeAttr(row.unit)}</td>
-      <td class="${isBelowStockAlert(complete, clinicAlertLimit(row)) ? "stock-low" : ""}">${complete}</td>
+      <td class="${clinicNeedsStockAlert(row) ? "stock-low" : ""}">${complete}</td>
       <td>${countUnits(row.openBoxes)}</td>
       ${limit}
       <td>${escapeAttr(row.expiryDate || t("noExpiry"))}</td>
@@ -2812,15 +3084,33 @@ function renderClinicStock() {
     return;
   }
   if (title) title.textContent = t("clinicStocks");
-  const printAll = `<div class="toolbar" style="margin-bottom:12px"><button class="btn btn-navy" type="button" data-print-clinic="all">${t("print")} ${t("clinicStocks")}</button></div>`;
-  panel.innerHTML = printAll + CLINICS.map((clinic) => {
-    const rows = clinicAssignedRows(clinic.id);
-    return `<div class="card table-wrap">
-      <h3>${escapeAttr(clinicName(clinic.id))}</h3>
-      <p><button class="btn btn-sm btn-navy" type="button" data-print-clinic="${escapeAttr(clinic.id)}">${t("print")}</button></p>
-      ${rows.length ? clinicTable(rows, true) : `<p class="empty">${t("noData")}</p>`}
+  if (!managerClinicId || !CLINICS.some((clinic) => clinic.id === managerClinicId)) {
+    managerClinicId = "";
+    panel.innerHTML = `<div class="toolbar" style="margin-bottom:12px"><button class="btn btn-navy" type="button" data-print-clinic="all">${t("print")} ${t("clinicStocks")}</button></div>
+      <div class="clinic-pick">${CLINICS.map((clinic) => `<button class="module-btn" type="button" data-manager-clinic="${escapeAttr(clinic.id)}">
+        <span class="icon" style="background:${clinic.color}">${clinic.letter}</span>
+        <span>${escapeAttr(clinicName(clinic.id))}</span>
+      </button>`).join("")}</div>`;
+    renderStaffAlerts();
+    return;
+  }
+  const assigned = clinicAssignedRows(managerClinicId);
+  const groups = EXTERNAL_SECTIONS.map(([id, key]) => {
+    const rows = assigned
+      .filter((row) => clinicItemSection(row) === id)
+      .slice()
+      .sort((a, b) => String(a.productName || "").localeCompare(String(b.productName || ""), state.lang === "ar" ? "ar" : "en"));
+    return `<div class="card table-wrap" id="clinic-section-${id}">
+      <h3>${t(key)}</h3>
+      ${rows.length ? clinicTable(rows, true) : `<p class="empty">${t("noExternalSection")}</p>`}
     </div>`;
   }).join("");
+  panel.innerHTML = `<div class="toolbar" style="margin-bottom:12px">
+      <button class="btn btn-ghost" type="button" data-manager-clinic="">${t("back")}</button>
+      <button class="btn btn-navy" type="button" data-print-clinic="${escapeAttr(managerClinicId)}">${t("print")}</button>
+    </div>
+    <h3>${escapeAttr(clinicName(managerClinicId))}</h3>
+    ${groups}`;
   renderStaffAlerts();
 }
 
@@ -2858,8 +3148,11 @@ function printClinicStock(clinicId) {
   const clinics = clinicId && clinicId !== "all" ? CLINICS.filter((clinic) => clinic.id === clinicId) : CLINICS;
   const inner = clinics
     .map((clinic) => {
-      const rows = clinicAssignedRows(clinic.id);
-      const body = rows.length ? clinicTable(rows) : `<p>${t("noData")}</p>`;
+      const assigned = clinicAssignedRows(clinic.id);
+      const body = EXTERNAL_SECTIONS.map(([id, key]) => {
+        const rows = assigned.filter((row) => clinicItemSection(row) === id);
+        return `<h3>${t(key)}</h3>${rows.length ? clinicTable(rows) : `<p>${t("noExternalSection")}</p>`}`;
+      }).join("");
       return `<h2>${escapeAttr(clinicName(clinic.id))}</h2>${body}`;
     })
     .join("");
@@ -3317,6 +3610,67 @@ function requestActions(row) {
   </div>`;
 }
 
+function requestDay(row) {
+  return activityStamp(row?.createdAt).day || String(row?.createdAt || "").slice(0, 10);
+}
+
+function requestOnPage(row) {
+  return requestDay(row).startsWith(localMonthKey()) || row.status === "pending";
+}
+
+function requestMatchesTab(row) {
+  if (row.kind !== requestTab) return false;
+  if (requestTab !== "external") return true;
+  const item = (state.externalSupplies || []).find(
+    (entry) => String(entry.id) === String(row.productId) || itemNameKey(entry.itemName) === itemNameKey(row.productName)
+  );
+  return externalSectionOf(item) === externalSection;
+}
+
+function requestTableRows(list) {
+  const headers = isManager()
+    ? [t("clinic"), t("itemName"), t("quantity"), t("requestDate"), t("requestNote"), t("requestStatus"), ""]
+    : [t("itemName"), t("quantity"), t("requestDate"), t("requestStatus")];
+  const rows = list.map((row) => {
+    const status = `${requestStatusLabel(row.status)}${row.saved ? ` · ${t("savedMark")}` : ""}`;
+    if (!isManager()) {
+      return `<tr>
+        <td>${escapeAttr(row.productName)}</td>
+        <td>${Number(row.quantity) || 0}</td>
+        <td>${escapeAttr(requestDay(row) || "")}</td>
+        <td>${escapeAttr(status)}</td>
+      </tr>`;
+    }
+    return `<tr>
+      <td>${escapeAttr(clinicName(row.clinicId))}</td>
+      <td>${escapeAttr(row.productName)}</td>
+      <td>${Number(row.quantity) || 0}</td>
+      <td>${escapeAttr(requestDay(row) || "")}</td>
+      <td>${escapeAttr(row.note || "")}</td>
+      <td>${escapeAttr(status)}</td>
+      <td>${requestActions(row)}</td>
+    </tr>`;
+  });
+  return { headers, rows };
+}
+
+function printClinicRequests(clinicId) {
+  if (!isManager()) return;
+  const list = (state.requests || []).filter((row) => row.clinicId === clinicId && requestOnPage(row));
+  const rows = list.map((row) => `<tr>
+    <td>${escapeAttr(requestKindLabel(row.kind))}</td>
+    <td>${escapeAttr(row.productName)}</td>
+    <td>${Number(row.quantity) || 0}</td>
+    <td>${escapeAttr(requestDay(row))}</td>
+    <td>${escapeAttr(row.note || "")}</td>
+    <td>${escapeAttr(requestStatusLabel(row.status))}</td>
+  </tr>`);
+  printHtml(
+    table([t("requestKind"), t("itemName"), t("quantity"), t("requestDate"), t("requestNote"), t("requestStatus")], rows),
+    `${t("requests")} — ${clinicName(clinicId)}`
+  );
+}
+
 function renderRequests() {
   const tabs = document.getElementById("request-tabs");
   const panel = document.getElementById("request-panel");
@@ -3362,44 +3716,39 @@ function renderRequests() {
     : requestTab === "external" && isManager()
       ? sectionNav
       : "";
+  if (isManager() && (!requestClinicId || !CLINICS.some((clinic) => clinic.id === requestClinicId))) {
+    requestClinicId = "";
+    const icons = CLINICS.map((clinic) => {
+      const pending = (state.requests || []).filter((row) => row.clinicId === clinic.id && row.status === "pending").length;
+      return `<button class="module-btn" type="button" data-request-clinic="${escapeAttr(clinic.id)}">
+        <span class="icon" style="background:${clinic.color}">${clinic.letter}</span>
+        <span>${escapeAttr(clinicName(clinic.id))}</span>
+        ${pending ? `<span class="module-count">${pending}</span>` : ""}
+      </button>`;
+    }).join("");
+    panel.innerHTML = `${externalLink}${form}<p class="empty">${t("currentMonthRequests")}</p><div class="clinic-pick">${icons}</div>`;
+    return;
+  }
   const list = (state.requests || []).filter((row) => {
-    if (row.kind !== requestTab) return false;
+    if (!requestOnPage(row) || !requestMatchesTab(row)) return false;
     if (isStaff() && row.clinicId !== sessionClinic()) return false;
-    if (requestTab !== "external") return true;
-    const item = (state.externalSupplies || []).find(
-      (entry) => String(entry.id) === String(row.productId) || itemNameKey(entry.itemName) === itemNameKey(row.productName)
-    );
-    return externalSectionOf(item) === externalSection;
+    if (isManager() && row.clinicId !== requestClinicId) return false;
+    return true;
   });
   const pendingNotice = isManager() && list.some((row) => row.status === "pending") && requestTab === "return"
     ? `<div class="clinic-alert">${t("returnPendingAlert")}</div>`
     : isManager() && list.some((row) => row.status === "pending") && requestTab === "dispose"
       ? `<div class="clinic-alert">${t("disposePendingAlert")}</div>`
       : "";
-  const headers = isManager()
-    ? [t("clinic"), t("itemName"), t("quantity"), t("expiryDate"), t("requestNote"), t("requestStatus"), ""]
-    : [t("itemName"), t("quantity"), t("expiryDate"), t("requestStatus")];
-  const rows = list.map((row) => {
-    const status = `${requestStatusLabel(row.status)}${row.saved ? ` · ${t("savedMark")}` : ""}`;
-    if (!isManager()) {
-      return `<tr>
-        <td>${escapeAttr(row.productName)}</td>
-        <td>${Number(row.quantity) || 0}</td>
-        <td>${escapeAttr(row.expiryDate || t("noExpiry"))}</td>
-        <td>${escapeAttr(status)}</td>
-      </tr>`;
-    }
-    return `<tr>
-      <td>${escapeAttr(clinicName(row.clinicId))}</td>
-      <td>${escapeAttr(row.productName)}</td>
-      <td>${Number(row.quantity) || 0}</td>
-      <td>${escapeAttr(row.expiryDate || t("noExpiry"))}</td>
-      <td>${escapeAttr(row.note || "")}</td>
-      <td>${escapeAttr(status)}</td>
-      <td>${requestActions(row)}</td>
-    </tr>`;
-  });
-  panel.innerHTML = `${externalLink}${pendingNotice}${form}<div class="card table-wrap"><h3>${requestKindLabel(requestTab)}</h3>${table(headers, rows)}</div>`;
+  const { headers, rows } = requestTableRows(list);
+  const clinicBar = isManager()
+    ? `<div class="toolbar" style="margin-bottom:12px">
+        <button class="btn btn-ghost" type="button" data-request-clinic="">${t("back")}</button>
+        <button class="btn btn-navy" type="button" data-print-clinic-requests="${escapeAttr(requestClinicId)}">${t("printClinicRequests")}</button>
+      </div>`
+    : "";
+  const heading = isManager() ? `${requestKindLabel(requestTab)} — ${clinicName(requestClinicId)}` : requestKindLabel(requestTab);
+  panel.innerHTML = `${externalLink}${pendingNotice}${form}${clinicBar}<div class="card table-wrap"><h3>${escapeAttr(heading)}</h3><p class="empty">${t("currentMonthRequests")}</p>${table(headers, rows)}</div>`;
 }
 
 async function persistRequest(req) {
@@ -3635,7 +3984,7 @@ function printRequest(id) {
       <tr><th>${t("clinic")}</th><td>${escapeAttr(clinicName(req.clinicId))}</td></tr>
       <tr><th>${t("itemName")}</th><td>${escapeAttr(req.productName)}</td></tr>
       <tr><th>${t("quantity")}</th><td>${Number(req.quantity) || 0}</td></tr>
-      <tr><th>${t("expiryDate")}</th><td>${escapeAttr(req.expiryDate || t("noExpiry"))}</td></tr>
+      <tr><th>${t("requestDate")}</th><td>${escapeAttr(requestDay(req))}</td></tr>
       <tr><th>${t("requestNote")}</th><td>${escapeAttr(req.note || "")}</td></tr>
       <tr><th>${t("requestStatus")}</th><td>${requestStatusLabel(req.status)}</td></tr>
     </table>`,
@@ -4377,6 +4726,7 @@ document.querySelectorAll("#page-archive [data-archive]").forEach((btn) => {
     document.querySelectorAll("#page-archive .subpage").forEach((p) => p.classList.remove("active"));
     document.getElementById("archive-" + btn.dataset.archive).classList.add("active");
     if (btn.dataset.archive === "charts") requestAnimationFrame(() => renderArchiveCharts());
+    if (btn.dataset.archive === "requests") renderArchivePreviousRequests();
   });
 });
 
@@ -4476,9 +4826,50 @@ document.getElementById("page-archive").addEventListener("click", async (e) => {
   }
   const printBtn = e.target.closest("[data-print-archive]");
   if (printBtn) printArchive(printBtn.dataset.printArchive);
+  const reqYear = e.target.closest("[data-req-year]");
+  if (reqYear) {
+    archiveRequestYear = reqYear.dataset.reqYear;
+    archiveRequestMonth = null;
+    renderArchivePreviousRequests();
+    return;
+  }
+  const reqMonth = e.target.closest("[data-req-month]");
+  if (reqMonth) {
+    archiveRequestMonth = reqMonth.dataset.reqMonth;
+    renderArchivePreviousRequests();
+    return;
+  }
+  const reqBack = e.target.closest("[data-req-back]");
+  if (reqBack) {
+    if (reqBack.dataset.reqBack === "year") archiveRequestYear = null;
+    archiveRequestMonth = null;
+    renderArchivePreviousRequests();
+    return;
+  }
+  const reportYear = e.target.closest("[data-report-year]");
+  if (reportYear) {
+    archiveReportYear = reportYear.dataset.reportYear;
+    archiveReportMonth = null;
+    renderArchiveCharts();
+    return;
+  }
+  const reportMonth = e.target.closest("[data-report-month]");
+  if (reportMonth) {
+    archiveReportMonth = reportMonth.dataset.reportMonth;
+    renderArchiveCharts();
+    return;
+  }
+  const reportBack = e.target.closest("[data-report-back]");
+  if (reportBack) {
+    if (reportBack.dataset.reportBack === "year") archiveReportYear = null;
+    archiveReportMonth = null;
+    renderArchiveCharts();
+  }
 });
 
 document.getElementById("price-search").addEventListener("input", renderArchivePrices);
+document.getElementById("request-archive-product")?.addEventListener("input", renderArchivePreviousRequests);
+document.getElementById("request-archive-clinic")?.addEventListener("change", renderArchivePreviousRequests);
 document.querySelectorAll("[data-catalog-search]").forEach((input) => {
   input.addEventListener("input", () => {
     const key = input.dataset.catalogSearch;
@@ -4698,22 +5089,49 @@ document.getElementById("clinic-subnav").addEventListener("click", (e) => {
 document.getElementById("alert-bell")?.addEventListener("click", (e) => {
   e.stopPropagation();
   alertPanelOpen = !alertPanelOpen;
+  if (alertPanelOpen) alertView = "";
   renderAlertCenter();
 });
 document.getElementById("alert-panel")?.addEventListener("click", async (e) => {
   e.stopPropagation();
+  const viewBtn = e.target.closest("[data-alert-view]");
+  if (viewBtn) {
+    alertView = viewBtn.dataset.alertView;
+    renderAlertCenter();
+    return;
+  }
+  const goBtn = e.target.closest("[data-alert-go]");
+  if (goBtn) {
+    alertPanelOpen = false;
+    alertView = "";
+    const page = goBtn.dataset.goPage;
+    if (page === "clinic-stock") {
+      if (isManager()) managerClinicId = goBtn.dataset.goClinic || "";
+      clinicStockSection = goBtn.dataset.goSection || "general";
+    }
+    if (page === "warehouse") warehouseView = goBtn.dataset.goWarehouse || "dental";
+    openPage(page);
+    if (page === "clinic-stock" && isManager() && goBtn.dataset.goSection) {
+      document.getElementById(`clinic-section-${goBtn.dataset.goSection}`)?.scrollIntoView({ block: "start" });
+    }
+    renderAlertCenter();
+    return;
+  }
   const disposeBtn = e.target.closest("[data-dispose-item]");
   if (disposeBtn) await disposeItem(disposeBtn.dataset.disposeItem);
 });
 document.addEventListener("click", () => {
   if (!alertPanelOpen) return;
   alertPanelOpen = false;
+  alertView = "";
   renderAlertCenter();
 });
 
 document.getElementById("page-dashboard").addEventListener("click", async (e) => {
   const moduleBtn = e.target.closest("[data-module]");
   if (moduleBtn) {
+    if (moduleBtn.dataset.module === "clinic-stock") managerClinicId = "";
+    if (moduleBtn.dataset.module === "requests") requestClinicId = "";
     openPage(moduleBtn.dataset.module);
     return;
   }
@@ -4804,6 +5222,17 @@ document.getElementById("page-requests").addEventListener("click", async (e) => 
   if (tab) {
     requestTab = tab.dataset.requestTab;
     renderRequests();
+    return;
+  }
+  const clinicBtn = e.target.closest("[data-request-clinic]");
+  if (clinicBtn) {
+    requestClinicId = clinicBtn.dataset.requestClinic;
+    renderRequests();
+    return;
+  }
+  const printClinicBtn = e.target.closest("[data-print-clinic-requests]");
+  if (printClinicBtn) {
+    printClinicRequests(printClinicBtn.dataset.printClinicRequests);
     return;
   }
   const acceptBtn = e.target.closest("[data-accept-request]");
@@ -4932,6 +5361,12 @@ document.getElementById("page-clinic-stock").addEventListener("change", async (e
 });
 
 document.getElementById("page-clinic-stock").addEventListener("click", async (e) => {
+  const clinicBtn = e.target.closest("[data-manager-clinic]");
+  if (clinicBtn) {
+    managerClinicId = clinicBtn.dataset.managerClinic;
+    renderClinicStock();
+    return;
+  }
   const sectionBtn = e.target.closest("[data-clinic-section-tab]");
   if (sectionBtn) {
     clinicStockSection = sectionBtn.dataset.clinicSectionTab;
@@ -5526,12 +5961,15 @@ function printArchive(kind) {
     printHtml(clone ? clone.innerHTML : "", t("archivePrices"));
     return;
   }
+  if (kind === "requests") {
+    const box = document.getElementById("archive-requests-files");
+    printHtml(box ? box.innerHTML : "", t("archiveRequests"));
+    return;
+  }
   const box = document.getElementById("archive-charts-print");
   const clone = box ? box.cloneNode(true) : null;
   clone?.querySelectorAll(".archive-delete-col, button").forEach((el) => el.remove());
-  const canvas = document.getElementById("consumption-chart");
-  const image = canvas ? `<img src="${canvas.toDataURL("image/png")}" style="width:100%;max-width:420px" />` : "";
-  printHtml(`${image}${clone ? clone.innerHTML : ""}`, t("archiveCharts"));
+  printHtml(clone ? clone.innerHTML : "", t("archiveCharts"));
 }
 
 async function loadHospitalDataFromCloud() {
