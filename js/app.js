@@ -366,7 +366,9 @@ const I18N = {
     clinicItemListHint: "اكتب الصنف ثم اختر العيادة. بعد الإضافة يحدد الطاقم العلب الكاملة والعلب المفتوحة وتاريخ الصلاحية.",
     assignClinic: "إضافة للعيادة",
     clinicItemExists: "هذا الصنف مضاف لهذه العيادة مسبقاً.",
-    staffQtyHint: "اكتب عدد العلب الكاملة وعدد العلب المفتوحة، ثم تاريخ الصلاحية.",
+    clinicItemSearch: "اختر صنفاً أو اكتب الاسم",
+    clinicItemOtherSection: "هذا الصنف موجود في قسم {section}. سيتم إضافة الكمية في القسم الخاص به.",
+    staffQtyHint: "اختر صنفاً من القائمة أو اكتب الاسم. إذا كان الصنف موجوداً تُضاف الكمية إليه، ثم أدخل العلب الكاملة والعلب المفتوحة وتاريخ الصلاحية.",
     completeBox: "العلبة الكاملة",
     openBoxes: "العلب المفتوحة",
     openBoxesNeedSql: "شغّل ملف sql/add_open_boxes.sql مرة واحدة حتى تُحفظ العلب المفتوحة.",
@@ -707,7 +709,9 @@ const I18N = {
     clinicItemListHint: "Write the item, choose the clinic, then add it. Clinic staff then set the complete boxes, the open boxes, and the expiry date.",
     assignClinic: "Add to clinic",
     clinicItemExists: "This item is already assigned to that clinic.",
-    staffQtyHint: "Enter the complete boxes and the open boxes, then the expiry date.",
+    clinicItemSearch: "Choose an item or type the name",
+    clinicItemOtherSection: "This item already exists in the {section} section. The quantity will be added in that section.",
+    staffQtyHint: "Choose an item from the list or type the name. If the item already exists, the quantity is added to it. Then enter the complete boxes, the open boxes, and the expiry date.",
     completeBox: "Complete boxes",
     openBoxes: "Open boxes",
     openBoxesNeedSql: "Run sql/add_open_boxes.sql once so open boxes can be saved.",
@@ -1374,6 +1378,69 @@ function productComboHtml() {
     <input type="hidden" name="productName" />
     <div class="combo-list" hidden></div>
   </div>`;
+}
+
+function clinicItemComboHtml() {
+  return `<div class="combo" data-clinic-item-combo>
+    <input class="combo-input" name="itemName" type="text" autocomplete="off" placeholder="${escapeAttr(t("clinicItemSearch"))}" required />
+    <div class="combo-list" hidden></div>
+  </div>`;
+}
+
+function clinicItemNameMatch(left, right) {
+  const a = String(left || "").trim();
+  const b = String(right || "").trim();
+  if (!a || !b) return false;
+  return itemNameKey(a) === itemNameKey(b) || normalizeSearchText(a) === normalizeSearchText(b);
+}
+
+function findStaffClinicItem(clinicId, productName) {
+  const rows = clinicAssignedRows(clinicId);
+  const byName = rows.find((row) => clinicItemNameMatch(row.productName, productName));
+  if (byName) return byName;
+  const catalog = [...(state.supplyItems || []), ...(state.externalSupplies || [])].find((item) =>
+    clinicItemNameMatch(item.itemName, productName)
+  );
+  if (!catalog) return null;
+  return rows.find((row) => String(row.productId) === String(catalog.id)) || null;
+}
+
+function clinicItemChoices(clinicId) {
+  const seen = new Set();
+  const choices = [];
+  clinicAssignedRows(clinicId)
+    .slice()
+    .sort((a, b) => String(a.productName || "").localeCompare(String(b.productName || ""), state.lang === "ar" ? "ar" : "en"))
+    .forEach((row) => {
+      const key = normalizeSearchText(row.productName);
+      if (!key || seen.has(key)) return;
+      seen.add(key);
+      choices.push({
+        id: `stock:${row.id}`,
+        name: row.productName,
+        unit: row.unit || "",
+        section: clinicItemSection(row),
+        inClinic: true,
+      });
+    });
+  [...productsForClinic(clinicId), ...(state.externalSupplies || [])].forEach((item) => {
+    const name = item.itemName || item.productName || "";
+    const key = normalizeSearchText(name);
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    choices.push({
+      id: `catalog:${item.id}`,
+      name,
+      unit: item.unit || "",
+      section: item.section ? externalSectionOf(item) : "",
+      inClinic: false,
+    });
+  });
+  return choices;
+}
+
+function clinicItemChoiceLabel(choice) {
+  return choice.inClinic ? `${choice.name} — ${sectionName(choice.section)}` : choice.name;
 }
 
 function fillSelects() {
@@ -2143,6 +2210,83 @@ function bindProductCombo(combo) {
       const query = normalizeSearchText(input.value);
       const exact = allProducts().filter((product) => normalizeSearchText(productChoiceLabel(product)) === query || normalizeSearchText(product.itemName) === query);
       if (exact.length === 1) choose(exact[0].id);
+    }, 120);
+  });
+}
+
+function bindClinicItemCombo(combo) {
+  const input = combo.querySelector(".combo-input");
+  const list = combo.querySelector(".combo-list");
+  const form = combo.closest("form");
+  let active = -1;
+
+  function matchingChoices() {
+    const query = normalizeSearchText(input.value);
+    return clinicItemChoices(sessionClinic()).filter((choice) => {
+      if (!query) return true;
+      return normalizeSearchText(clinicItemChoiceLabel(choice)).includes(query) || normalizeSearchText(choice.name).includes(query);
+    });
+  }
+
+  function fillChoice(choice) {
+    if (!choice || !form) return;
+    input.value = choice.name;
+    const unitInput = form.querySelector('[name="unit"]');
+    const sectionSelect = form.querySelector('[name="section"]');
+    if (choice.unit && unitInput) unitInput.value = choice.unit;
+    if (choice.section && sectionSelect && !choice.inClinic) sectionSelect.value = choice.section;
+  }
+
+  function renderList() {
+    const items = matchingChoices().slice(0, 40);
+    active = items.length ? 0 : -1;
+    list.innerHTML = items.length
+      ? items.map((choice, index) => `<button type="button" class="combo-option${index === active ? " active" : ""}" data-id="${escapeAttr(choice.id)}">${escapeAttr(clinicItemChoiceLabel(choice))}</button>`).join("")
+      : `<p class="combo-empty">${escapeAttr(t("noData"))}</p>`;
+    list.hidden = false;
+  }
+
+  function choose(id) {
+    const choice = clinicItemChoices(sessionClinic()).find((item) => item.id === id);
+    if (!choice) return;
+    fillChoice(choice);
+    list.hidden = true;
+  }
+
+  input.addEventListener("focus", renderList);
+  input.addEventListener("input", () => {
+    renderList();
+    const exact = clinicItemChoices(sessionClinic()).find((choice) => clinicItemNameMatch(choice.name, input.value));
+    if (exact) fillChoice(exact);
+  });
+  input.addEventListener("keydown", (e) => {
+    const options = [...list.querySelectorAll(".combo-option")];
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      if (list.hidden) renderList();
+      const next = [...list.querySelectorAll(".combo-option")];
+      if (!next.length) return;
+      active = e.key === "ArrowDown" ? Math.min(active + 1, next.length - 1) : Math.max(active - 1, 0);
+      next.forEach((option, index) => option.classList.toggle("active", index === active));
+      next[active]?.scrollIntoView({ block: "nearest" });
+    } else if (e.key === "Enter" && !list.hidden && normalizeSearchText(input.value) && options[active]) {
+      e.preventDefault();
+      choose(options[active].dataset.id);
+    } else if (e.key === "Escape") {
+      list.hidden = true;
+    }
+  });
+  list.addEventListener("mousedown", (e) => {
+    const option = e.target.closest(".combo-option");
+    if (!option) return;
+    e.preventDefault();
+    choose(option.dataset.id);
+  });
+  input.addEventListener("blur", () => {
+    setTimeout(() => {
+      list.hidden = true;
+      const exact = clinicItemChoices(sessionClinic()).find((choice) => clinicItemNameMatch(choice.name, input.value));
+      if (exact) fillChoice(exact);
     }, 120);
   });
 }
@@ -3187,7 +3331,7 @@ function renderClinicStock() {
         ${externalSectionNav(clinicStockSection, "data-clinic-section-tab")}
         <p class="empty">${t("staffQtyHint")}</p>
         <form class="form-grid" id="clinic-stock-form">
-          <div><label>${t("itemName")}</label><input name="itemName" required /></div>
+          <div><label>${t("itemName")}</label>${clinicItemComboHtml()}</div>
           <div><label>${t("unitSize")}</label><input name="unit" required /></div>
           <div><label>${t("externalSection")}</label><select name="section">${externalSectionOptions(clinicStockSection)}</select></div>
           <div><label>${t("completeBox")}</label><input name="completeBoxes" type="number" min="0" step="1" value="0" /></div>
@@ -3197,6 +3341,7 @@ function renderClinicStock() {
         </form>
       </div>
       <div class="card table-wrap"><h3>${escapeAttr(clinicName(sessionClinic()))}</h3>${dispenseForm(sessionClinic())}${list}</div>`;
+    panel.querySelectorAll("[data-clinic-item-combo]").forEach(bindClinicItemCombo);
     renderStaffAlerts();
     return;
   }
@@ -3456,20 +3601,52 @@ async function addStaffClinicItem(form) {
   const data = new FormData(form);
   const clinicId = sessionClinic();
   const productName = String(data.get("itemName") || "").trim();
-  const unit = String(data.get("unit") || "").trim();
+  let unit = String(data.get("unit") || "").trim();
   const expiryDate = String(data.get("expiryDate") || "");
-  if (!productName || !unit) return;
-  const catalog = (state.supplyItems || []).find((item) => itemNameKey(item.itemName) === itemNameKey(productName));
+  if (!productName) return;
+  const catalog = [...(state.supplyItems || []), ...(state.externalSupplies || [])].find((item) => clinicItemNameMatch(item.itemName, productName));
   const piecesPerBox = 1;
   const quantity = countUnits(data.get("completeBoxes"));
   const openBoxes = countUnits(data.get("openBoxes"));
-  const existing = clinicAssignedRows(clinicId).find((row) =>
-    itemNameKey(row.productName) === itemNameKey(productName) || (catalog && String(row.productId) === String(catalog.id))
-  );
+  const existing = findStaffClinicItem(clinicId, productName);
   if (existing) {
-    alert(t("clinicItemExists"));
+    if (!unit) unit = existing.unit || catalog?.unit || "";
+    const existingSection = clinicItemSection(existing);
+    const chosenSection = externalSectionOf({ section: data.get("section") });
+    if (existingSection !== chosenSection) {
+      alert(t("clinicItemOtherSection").replace("{section}", sectionName(existingSection)));
+    }
+    const previousQty = Number(existing.quantity) || 0;
+    const previousOpen = countUnits(existing.openBoxes);
+    const previousExpiry = existing.expiryDate || "";
+    existing.quantity = countUnits(existing.quantity) + quantity;
+    existing.openBoxes = previousOpen + openBoxes;
+    if (!existing.expiryDate && expiryDate) existing.expiryDate = expiryDate;
+    const saved = await saveClinicStock(existing);
+    if (saved?.error) {
+      existing.quantity = previousQty;
+      existing.openBoxes = previousOpen;
+      existing.expiryDate = previousExpiry;
+      notifyDbError(saved.error);
+      return;
+    }
+    if (saved?.row) {
+      Object.assign(existing, saved.row, {
+        quantity: existing.quantity,
+        openBoxes: saved.row.openBoxes === undefined ? existing.openBoxes : saved.row.openBoxes,
+        expiryDate: saved.row.expiryDate === undefined ? existing.expiryDate : saved.row.expiryDate,
+        section: saved.row.section || existing.section,
+      });
+    }
+    if (saved?.openSkipped) alert(t("openBoxesNeedSql"));
+    clinicStockSection = existingSection;
+    await recordActivity("clinic_stock_add", `${clinicName(clinicId)} — ${existing.productName} — ${quantity}`);
+    form.reset();
+    persist();
     return;
   }
+  if (!unit) unit = catalog?.unit || "";
+  if (!unit) return;
   const productId = catalog?.id || crypto.randomUUID();
   const added = await changeClinicStock(clinicId, productId, expiryDate, quantity, {
     productName,
