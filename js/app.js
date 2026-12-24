@@ -119,9 +119,13 @@ const I18N = {
     loginUser: "المستخدم",
     piecesPerBox: "حبات العلبة الواحدة",
     boxQty: "الكمية بالعلب",
-    pieceQty: "الكمية بالحبات",
-    pieceQtyHint: "تُحسب تلقائياً من ضرب حبات العلبة في عدد العلب.",
     pieces: "حبات",
+    selectUnit: "اختر الوحدة",
+    unitBox: "علبة",
+    unitBag: "كيس",
+    unitGallon: "جالون",
+    unitPacket: "بكت",
+    unitPiece: "حبة",
     applyLoginNames: "تثبيت أسماء الدخول",
     loginNamesHint: "يثبت الأسماء الظاهرة في شاشة الدخول. الحساب الموجود يحتفظ بكلمة مروره، والحساب الجديد تظهر كلمة مروره مرة واحدة.",
     loginNamesReady: "الأسماء جاهزة. الحسابات الموجودة احتفظت بكلمات مرورها.",
@@ -459,9 +463,13 @@ const I18N = {
     loginUser: "User",
     piecesPerBox: "Pieces in one box",
     boxQty: "Quantity in boxes",
-    pieceQty: "Quantity in pieces",
-    pieceQtyHint: "Calculated automatically as pieces per box times the number of boxes.",
     pieces: "pieces",
+    selectUnit: "Choose a unit",
+    unitBox: "Box",
+    unitBag: "Bag",
+    unitGallon: "Gallon",
+    unitPacket: "Packet",
+    unitPiece: "Piece",
     applyLoginNames: "Apply login names",
     loginNamesHint: "Sets the names shown on the login screen. An existing account keeps its password. A new account shows its password once.",
     loginNamesReady: "The names are ready. Existing accounts kept their passwords.",
@@ -872,6 +880,40 @@ function t(key) {
   return (I18N[state.lang] || I18N.ar)[key] || key;
 }
 
+const UNIT_OPTIONS = [
+  ["علبة", "unitBox"],
+  ["كيس", "unitBag"],
+  ["جالون", "unitGallon"],
+  ["بكت", "unitPacket"],
+  ["حبة", "unitPiece"],
+];
+
+function unitSelectHtml(selected = "", opts = {}) {
+  const current = String(selected || "").trim();
+  const known = UNIT_OPTIONS.some(([value]) => value === current);
+  const extra = current && !known ? `<option value="${escapeAttr(current)}" selected>${escapeAttr(current)}</option>` : "";
+  const options = UNIT_OPTIONS.map(([value, key]) => `<option value="${value}" ${value === current ? "selected" : ""}>${t(key)}</option>`).join("");
+  const idAttr = opts.id ? ` id="${escapeAttr(opts.id)}"` : "";
+  const nameAttr = opts.name === false ? "" : ` name="${escapeAttr(opts.name || "unit")}"`;
+  return `<select${idAttr}${nameAttr} required><option value="">${t("selectUnit")}</option>${extra}${options}</select>`;
+}
+
+function setUnitField(field, unit) {
+  const value = String(unit || "").trim();
+  if (!field || !value) return;
+  if (field.tagName === "SELECT") {
+    if (![...field.options].some((option) => option.value === value)) {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = value;
+      field.appendChild(option);
+    }
+    field.value = value;
+    return;
+  }
+  field.value = value;
+}
+
 function applyI18n() {
   document.documentElement.lang = state.lang;
   document.documentElement.dir = state.lang === "ar" ? "rtl" : "ltr";
@@ -1027,9 +1069,8 @@ function rememberRenderedWarehouseInputs() {
     const row = btn.closest("tr");
     if (!row) return;
     const boxes = row.querySelector("[data-boxes-input]")?.value ?? "";
-    const pieces = row.querySelector("[data-pieces-input]")?.value ?? "";
     const pack = row.querySelector("[data-pack-input]")?.value ?? "";
-    warehouseInputShown.set(id, `${boxes}|${pieces}|${pack}`);
+    warehouseInputShown.set(id, `${boxes}|${pack}`);
   });
 }
 
@@ -1774,10 +1815,9 @@ function warehouseDrafts() {
     if (!row) return;
     const id = String(btn.dataset.saveStock);
     const boxes = row.querySelector("[data-boxes-input]")?.value ?? "";
-    const pieces = row.querySelector("[data-pieces-input]")?.value ?? "";
     const pack = row.querySelector("[data-pack-input]")?.value ?? "";
     const shown = warehouseInputShown.get(id);
-    const current = `${boxes}|${pieces}|${pack}`;
+    const current = `${boxes}|${pack}`;
     if (shown !== undefined && current !== shown) warehouseStockDirty.set(id, current);
     drafts.set(id, {
       expiry: row.querySelector("[data-expiry-input]")?.value || "",
@@ -1795,13 +1835,12 @@ function warehouseAddForm(kind) {
     <form class="form-grid" id="warehouse-add-form">
       <input type="hidden" name="warehouse" value="${escapeAttr(kind)}" />
       <div><label>${t("itemName")}</label><input name="itemName" required /></div>
-      <div><label>${t("unitSize")}</label><input name="unit" required /></div>
+      <div><label>${t("unitSize")}</label>${unitSelectHtml()}</div>
       <div><label>${t("itemType")}</label><input name="type" required /></div>
       <div><label>${t("vendor")}</label><select name="supplierId">${supplierOptions}</select></div>
       <div><label>${t("price")}</label><input name="price" type="number" min="0" step="0.01" required /></div>
       <div><label>${t("piecesPerBox")}</label><input name="piecesPerBox" type="number" min="1" step="1" value="1" required /></div>
       <div><label>${t("boxQty")}</label><input name="boxes" type="number" min="0" step="1" value="0" /></div>
-      <div><label>${t("pieceQty")}</label><input name="pieces" type="number" min="0" step="1" value="0" readonly /><p class="field-hint">${t("pieceQtyHint")}</p></div>
       <div><label>${t("minStock")}</label><input name="minStock" type="number" min="0" step="1" required /></div>
       <div><label>${t("expiryDate")}</label><input name="expiryDate" type="date" /></div>
       <div class="full"><button class="btn btn-primary" type="submit">${t("saveItem")}</button></div>
@@ -1845,16 +1884,14 @@ function renderWarehouse() {
     const expiryValue = draft ? draft.expiry : item.expiryDate || "";
     const damaged = draft ? draft.damaged : item.damaged === true;
     const split = splitPieces(stock, item.piecesPerBox);
-    const savedPieces = pieceCount(split.boxes, item.piecesPerBox);
-    const savedKey = `${split.boxes}|${savedPieces}|${packSize(item.piecesPerBox)}`;
+    const savedKey = `${split.boxes}|${packSize(item.piecesPerBox)}`;
     const shownStock = warehouseShownStock.get(String(item.id));
     if (shownStock !== undefined && shownStock !== stock) warehouseStockDirty.delete(String(item.id));
     if (warehouseStockDirty.get(String(item.id)) === savedKey) warehouseStockDirty.delete(String(item.id));
     const dirty = warehouseStockDirty.get(String(item.id));
-    const [dirtyBoxes, , dirtyPack] = dirty ? String(dirty).split("|") : [];
+    const [dirtyBoxes, dirtyPack] = dirty ? String(dirty).split("|") : [];
     const boxesValue = dirty ? dirtyBoxes : String(split.boxes);
     const packValue = dirty ? dirtyPack : String(packSize(item.piecesPerBox));
-    const piecesValue = String(pieceCount(boxesValue, packValue));
     warehouseInputShown.set(String(item.id), dirty || savedKey);
     warehouseShownStock.set(String(item.id), stock);
     const notice = warehouseNotice && String(warehouseNotice.id) === String(item.id)
@@ -1872,7 +1909,6 @@ function renderWarehouse() {
         <div class="pack-inputs">
           <input data-pack-input type="number" min="1" step="1" value="${escapeAttr(packValue)}" title="${escapeAttr(t("piecesPerBox"))}" placeholder="${escapeAttr(t("piecesPerBox"))}" />
           <input data-boxes-input type="number" min="0" step="1" value="${escapeAttr(boxesValue)}" title="${escapeAttr(t("boxQty"))}" placeholder="${escapeAttr(t("boxes"))}" />
-          <input data-pieces-input type="number" min="0" step="1" value="${escapeAttr(piecesValue)}" title="${escapeAttr(t("pieceQtyHint"))}" placeholder="${escapeAttr(t("pieces"))}" readonly />
         </div>
       </td>
       <td>
@@ -2032,7 +2068,6 @@ function renderWithdrawals() {
             <div><label>${t("itemName")}</label>${productComboHtml()}</div>
             <div><label>${t("date")}</label><input name="date" type="date" value="${todayISO()}" required /></div>
             <div><label>${t("boxQty")}</label><input name="boxes" type="number" min="0" step="1" value="0" /></div>
-            <div><label>${t("pieceQty")}</label><input name="pieces" type="number" min="0" step="1" value="0" readonly /><p class="field-hint">${t("pieceQtyHint")}</p></div>
             <div><label>${t("requester")}</label><input name="requester" required /></div>
             <div class="full"><button class="btn btn-primary" type="submit">${t("addWithdrawal")}</button></div>
           </form>
@@ -2190,7 +2225,7 @@ function bindClinicItemCombo(combo) {
     input.value = choice.name;
     const unitInput = form.querySelector('[name="unit"]');
     const sectionSelect = form.querySelector('[name="section"]');
-    if (choice.unit && unitInput) unitInput.value = choice.unit;
+    if (choice.unit && unitInput) setUnitField(unitInput, choice.unit);
     if (choice.section && sectionSelect && !choice.inClinic) sectionSelect.value = choice.section;
   }
 
@@ -2660,7 +2695,7 @@ function openEditItem(itemId) {
     <form class="form-grid" id="edit-item-form">
       <input type="hidden" id="edit-full-item-id" value="${item.id}" />
       <div><label>${t("itemName")}</label><input id="ei-name" value="${escapeAttr(item.itemName)}" required /></div>
-      <div><label>${t("unitSize")}</label><input id="ei-unit" value="${escapeAttr(item.unit)}" required /></div>
+      <div><label>${t("unitSize")}</label>${unitSelectHtml(item.unit, { id: "ei-unit", name: false })}</div>
       <div><label>${t("itemType")}</label><input id="ei-type" value="${escapeAttr(item.type)}" required /></div>
       <div><label>${t("vendor")}</label><select id="ei-supplier" required>${sOpts}</select></div>
       <div><label>${t("price")}</label><input id="ei-price" type="number" min="0" step="0.01" value="${itemPrice(item)}" required /></div>
@@ -3287,7 +3322,7 @@ function renderClinicStock() {
         <p class="empty">${t("staffQtyHint")}</p>
         <form class="form-grid" id="clinic-stock-form">
           <div><label>${t("itemName")}</label>${clinicItemComboHtml()}</div>
-          <div><label>${t("unitSize")}</label><input name="unit" required /></div>
+          <div><label>${t("unitSize")}</label>${unitSelectHtml()}</div>
           <div><label>${t("externalSection")}</label><select name="section">${externalSectionOptions(clinicStockSection)}</select></div>
           <div><label>${t("completeBox")}</label><input name="completeBoxes" type="number" min="0" step="1" value="0" /></div>
           <div><label>${t("openBoxes")}</label><input name="openBoxes" type="number" min="0" step="1" value="0" /></div>
@@ -3351,7 +3386,7 @@ function renderClinicItemList() {
       <h3>${t("assignClinic")}</h3>
       <form class="form-grid" id="clinic-list-form">
         <div><label>${t("itemName")}</label><input name="itemName" required /></div>
-        <div><label>${t("unitSize")}</label><input name="unit" required /></div>
+        <div><label>${t("unitSize")}</label>${unitSelectHtml()}</div>
         <div><label>${t("piecesPerBox")}</label><input name="piecesPerBox" type="number" min="1" step="1" value="1" required /></div>
         <div><label>${t("clinic")}</label><select name="clinicId" required><option value="">${t("selectClinic")}</option>${clinicOptions}</select></div>
         <div class="full"><button class="btn btn-primary" type="submit">${t("assignClinic")}</button></div>
@@ -4573,7 +4608,7 @@ function renderExternalSupplies() {
         ${sectionNav}
         <form class="form-grid" id="external-supply-form">
           <div><label>${t("itemName")}</label><input name="itemName" required /></div>
-          <div><label>${t("unitSize")}</label><input name="unit" required /></div>
+          <div><label>${t("unitSize")}</label>${unitSelectHtml()}</div>
           <div><label>${t("itemType")}</label><input name="type" required /></div>
           <div><label>${t("externalSection")}</label><select name="section">${externalSectionOptions(externalCatalogSection)}</select></div>
           <div class="full"><button class="btn btn-primary" type="submit">${t("saveItem")}</button></div>
@@ -4679,7 +4714,7 @@ function openEditExternal(id) {
     <form class="form-grid" id="edit-external-form" onsubmit="event.preventDefault()">
       <input type="hidden" name="id" value="${escapeAttr(item.id)}" />
       <div><label>${t("itemName")}</label><input name="itemName" value="${escapeAttr(item.itemName)}" required /></div>
-      <div><label>${t("unitSize")}</label><input name="unit" value="${escapeAttr(item.unit)}" required /></div>
+      <div><label>${t("unitSize")}</label>${unitSelectHtml(item.unit)}</div>
       <div><label>${t("itemType")}</label><input name="type" value="${escapeAttr(item.type)}" required /></div>
       <div><label>${t("externalSection")}</label><select name="section">${externalSectionOptions(externalSectionOf(item))}</select></div>
       <div class="full"><button class="btn btn-primary" type="submit">${t("saveItem")}</button></div>
@@ -4807,7 +4842,7 @@ function renderCleaning() {
     ? `<div class="card"><h3>${t("addItem")}</h3>
         <form class="form-grid" id="cleaning-form">
           <div><label>${t("itemName")}</label><input name="itemName" required /></div>
-          <div><label>${t("unitSize")}</label><input name="unit" required /></div>
+          <div><label>${t("unitSize")}</label>${unitSelectHtml()}</div>
           <div><label>${t("itemType")}</label><input name="type" required /></div>
           <div><label>${t("vendor")}</label><select name="supplierId">${cleaningSupplierOptions("")}</select></div>
           <div><label>${t("price")}</label><input name="price" type="number" min="0" step="0.01" required /></div>
@@ -4895,7 +4930,7 @@ function openEditCleaning(id) {
     <form class="form-grid" id="edit-cleaning-form" onsubmit="event.preventDefault()">
       <input type="hidden" name="id" value="${escapeAttr(item.id)}" />
       <div><label>${t("itemName")}</label><input name="itemName" value="${escapeAttr(item.itemName)}" required /></div>
-      <div><label>${t("unitSize")}</label><input name="unit" value="${escapeAttr(item.unit)}" required /></div>
+      <div><label>${t("unitSize")}</label>${unitSelectHtml(item.unit)}</div>
       <div><label>${t("itemType")}</label><input name="type" value="${escapeAttr(item.type)}" required /></div>
       <div><label>${t("vendor")}</label><select name="supplierId">${cleaningSupplierOptions(item.supplierId)}</select></div>
       <div><label>${t("price")}</label><input name="price" type="number" min="0" step="0.01" value="${Number(item.price) || 0}" required /></div>
@@ -5391,13 +5426,12 @@ document.getElementById("page-archive").addEventListener("click", (e) => {
 
 function warehouseRowValues(row, includeStock) {
   const boxesText = row.querySelector("[data-boxes-input]")?.value ?? "";
-  const piecesText = row.querySelector("[data-pieces-input]")?.value ?? "";
   const packText = row.querySelector("[data-pack-input]")?.value ?? "";
   let stock;
   let piecesPerBox;
-  if (includeStock && (boxesText !== "" || piecesText !== "" || packText !== "")) {
+  if (includeStock && (boxesText !== "" || packText !== "")) {
     piecesPerBox = packSize(packText);
-    stock = totalPieces(boxesText, piecesText, piecesPerBox);
+    stock = totalPieces(boxesText, 0, piecesPerBox);
     if (!Number.isFinite(stock) || stock < 0) return null;
   }
   return {

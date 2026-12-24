@@ -141,13 +141,12 @@
               <h3 data-i18n="addItem">إضافة صنف</h3>
               <form class="form-grid" data-supply-form="dental">
                 <div><label data-i18n="itemName">اسم الصنف</label><input name="itemName" required /></div>
-                <div><label data-i18n="unitSize">الحجم أو الوحدة</label><input name="unit" required /></div>
+                <div><label data-i18n="unitSize">الحجم أو الوحدة</label><select name="unit" required><option value="" data-i18n="selectUnit">اختر الوحدة</option><option value="علبة" data-i18n="unitBox">علبة</option><option value="كيس" data-i18n="unitBag">كيس</option><option value="جالون" data-i18n="unitGallon">جالون</option><option value="بكت" data-i18n="unitPacket">بكت</option><option value="حبة" data-i18n="unitPiece">حبة</option></select></div>
                 <div><label data-i18n="itemType">النوع</label><input name="type" required /></div>
                 <div><label data-i18n="vendor">المورد</label><select name="supplierId" class="supplier-select" required></select></div>
                 <div><label data-i18n="price">السعر</label><input name="price" type="number" min="0" step="0.01" required /></div>
                 <div><label data-i18n="piecesPerBox">حبات العلبة الواحدة</label><input name="piecesPerBox" type="number" min="1" step="1" value="1" required /></div>
                 <div><label data-i18n="boxQty">الكمية بالعلب</label><input name="boxes" type="number" min="0" step="1" value="0" /></div>
-                <div><label data-i18n="pieceQty">الكمية بالحبات</label><input name="pieces" type="number" min="0" step="1" value="0" readonly /><p class="field-hint" data-i18n="pieceQtyHint">تُحسب تلقائياً من ضرب حبات العلبة في عدد العلب.</p></div>
                 <div><label data-i18n="minStock">الحد الأدنى للتنبيه</label><input name="minStock" type="number" min="0" step="1" required /></div>
                 <div><label data-i18n="expiryDate">تاريخ انتهاء الصلاحية</label><input name="expiryDate" type="date" /></div>
                 <div><label><input name="damaged" type="checkbox" /> <span data-i18n="damagedItem">الصنف تالف</span></label></div>
@@ -203,7 +202,7 @@
             <h3 data-i18n="addItem">إضافة صنف</h3>
             <form class="form-grid" data-supply-form="emergency">
               <div><label data-i18n="itemName">اسم الصنف</label><input name="itemName" required /></div>
-              <div><label data-i18n="unitSize">الحجم أو الوحدة</label><input name="unit" required /></div>
+              <div><label data-i18n="unitSize">الحجم أو الوحدة</label><select name="unit" required><option value="" data-i18n="selectUnit">اختر الوحدة</option><option value="علبة" data-i18n="unitBox">علبة</option><option value="كيس" data-i18n="unitBag">كيس</option><option value="جالون" data-i18n="unitGallon">جالون</option><option value="بكت" data-i18n="unitPacket">بكت</option><option value="حبة" data-i18n="unitPiece">حبة</option></select></div>
               <div><label data-i18n="itemType">النوع</label><input name="type" required /></div>
               <div><label data-i18n="vendor">المورد</label><select name="supplierId" class="supplier-select" required></select></div>
               <div><label data-i18n="price">السعر</label><input name="price" type="number" min="0" step="0.01" required /></div>
