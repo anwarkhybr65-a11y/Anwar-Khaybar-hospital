@@ -3545,8 +3545,60 @@ function externalSectionOptions(selected) {
   return EXTERNAL_SECTIONS.map(([id, key]) => `<option value="${id}" ${id === current ? "selected" : ""}>${escapeAttr(t(key))}</option>`).join("");
 }
 
-function externalSectionNav(active, attr) {
-  return `<div class="subnav">${EXTERNAL_SECTIONS.map(([id, key]) => `<button class="subnav-btn ${active === id ? "active" : ""}" type="button" ${attr}="${id}">${t(key)}</button>`).join("")}</div>`;
+function externalSectionNav(active, attr, counts) {
+  return `<div class="subnav">${EXTERNAL_SECTIONS.map(([id, key]) => {
+    const count = Number(counts?.[id]) || 0;
+    return `<button class="subnav-btn ${active === id ? "active" : ""}" type="button" ${attr}="${id}">${t(key)}${count ? `<span class="tab-count">${count}</span>` : ""}</button>`;
+  }).join("")}</div>`;
+}
+
+function requestSectionLabel(row) {
+  if (!row) return "";
+  if (row.kind === "cleaning") return t("cleaningWarehouse");
+  if (row.kind === "external") {
+    const item = (state.externalSupplies || []).find(
+      (entry) => String(entry.id) === String(row.productId) || itemNameKey(entry.itemName) === itemNameKey(row.productName)
+    );
+    return sectionName(externalSectionOf(item));
+  }
+  if (row.kind === "dispose" || row.kind === "return") {
+    const stock = (state.clinicStock || []).find(
+      (entry) =>
+        entry.clinicId === row.clinicId &&
+        (String(entry.productId) === String(row.productId) || itemNameKey(entry.productName) === itemNameKey(row.productName))
+    );
+    return sectionName(clinicItemSection(stock || { productId: row.productId, productName: row.productName }));
+  }
+  const linked = (state.externalSupplies || []).find((entry) => itemNameKey(entry.itemName) === itemNameKey(row.productName));
+  if (linked) return sectionName(externalSectionOf(linked));
+  const product = (state.supplyItems || []).find(
+    (entry) => String(entry.id) === String(row.productId) || itemNameKey(entry.itemName) === itemNameKey(row.productName)
+  );
+  return product ? warehouseName(itemWarehouse(product)) : t("internalRequests");
+}
+
+function pendingSectionCounts(clinicId) {
+  const counts = {};
+  (state.requests || []).forEach((row) => {
+    if (row.status !== "pending" || row.kind !== "external") return;
+    if (clinicId && row.clinicId !== clinicId) return;
+    const item = (state.externalSupplies || []).find(
+      (entry) => String(entry.id) === String(row.productId) || itemNameKey(entry.itemName) === itemNameKey(row.productName)
+    );
+    const section = externalSectionOf(item);
+    counts[section] = (counts[section] || 0) + 1;
+  });
+  return counts;
+}
+
+function pendingSectionSummary(clinicId) {
+  const counts = new Map();
+  (state.requests || []).forEach((row) => {
+    if (row.status !== "pending" || row.clinicId !== clinicId) return;
+    const label = `${requestKindLabel(row.kind)} — ${requestSectionLabel(row)}`;
+    counts.set(label, (counts.get(label) || 0) + 1);
+  });
+  return [...counts.entries()].map(([label, count]) => `${label} ${count}`).join(" · ");
 }
 
 function requestChoices(kind) {
@@ -3629,12 +3681,13 @@ function requestMatchesTab(row) {
 
 function requestTableRows(list) {
   const headers = isManager()
-    ? [t("clinic"), t("itemName"), t("quantity"), t("requestDate"), t("requestNote"), t("requestStatus"), ""]
-    : [t("itemName"), t("quantity"), t("requestDate"), t("requestStatus")];
+    ? [t("clinic"), t("externalSection"), t("itemName"), t("quantity"), t("requestDate"), t("requestNote"), t("requestStatus"), ""]
+    : [t("externalSection"), t("itemName"), t("quantity"), t("requestDate"), t("requestStatus")];
   const rows = list.map((row) => {
     const status = `${requestStatusLabel(row.status)}${row.saved ? ` · ${t("savedMark")}` : ""}`;
     if (!isManager()) {
       return `<tr>
+        <td>${escapeAttr(requestSectionLabel(row))}</td>
         <td>${escapeAttr(row.productName)}</td>
         <td>${Number(row.quantity) || 0}</td>
         <td>${escapeAttr(requestDay(row) || "")}</td>
@@ -3643,6 +3696,7 @@ function requestTableRows(list) {
     }
     return `<tr>
       <td>${escapeAttr(clinicName(row.clinicId))}</td>
+      <td>${escapeAttr(requestSectionLabel(row))}</td>
       <td>${escapeAttr(row.productName)}</td>
       <td>${Number(row.quantity) || 0}</td>
       <td>${escapeAttr(requestDay(row) || "")}</td>
@@ -3659,6 +3713,7 @@ function printClinicRequests(clinicId) {
   const list = (state.requests || []).filter((row) => row.clinicId === clinicId && requestOnPage(row));
   const rows = list.map((row) => `<tr>
     <td>${escapeAttr(requestKindLabel(row.kind))}</td>
+    <td>${escapeAttr(requestSectionLabel(row))}</td>
     <td>${escapeAttr(row.productName)}</td>
     <td>${Number(row.quantity) || 0}</td>
     <td>${escapeAttr(requestDay(row))}</td>
@@ -3666,7 +3721,7 @@ function printClinicRequests(clinicId) {
     <td>${escapeAttr(requestStatusLabel(row.status))}</td>
   </tr>`);
   printHtml(
-    table([t("requestKind"), t("itemName"), t("quantity"), t("requestDate"), t("requestNote"), t("requestStatus")], rows),
+    table([t("requestKind"), t("externalSection"), t("itemName"), t("quantity"), t("requestDate"), t("requestNote"), t("requestStatus")], rows),
     `${t("requests")} — ${clinicName(clinicId)}`
   );
 }
@@ -3680,6 +3735,17 @@ function renderRequests() {
     pill.hidden = !isManager() || !pendingCount;
     pill.textContent = String(pendingCount);
   }
+  const sectionPill = document.getElementById("request-sections");
+  if (sectionPill) {
+    const labels = [];
+    (state.requests || []).forEach((row) => {
+      if (row.status !== "pending") return;
+      const label = requestSectionLabel(row);
+      if (label && !labels.includes(label)) labels.push(label);
+    });
+    sectionPill.hidden = !isManager() || !labels.length;
+    sectionPill.textContent = labels.join(" · ");
+  }
   if (!tabs || !panel) return;
   tabs.innerHTML = [
     ["external", "externalRequests"],
@@ -3688,7 +3754,12 @@ function renderRequests() {
     ["dispose", "disposeRequest"],
     ["return", "returnRequest"],
   ]
-    .map(([kind, key]) => `<button class="subnav-btn ${requestTab === kind ? "active" : ""}" type="button" data-request-tab="${kind}">${t(key)}</button>`)
+    .map(([kind, key]) => {
+      const pending = isManager()
+        ? (state.requests || []).filter((row) => row.kind === kind && row.status === "pending" && (!requestClinicId || row.clinicId === requestClinicId)).length
+        : 0;
+      return `<button class="subnav-btn ${requestTab === kind ? "active" : ""}" type="button" data-request-tab="${kind}">${t(key)}${pending ? `<span class="tab-count">${pending}</span>` : ""}</button>`;
+    })
     .join("");
   const choices = isStaff() ? requestChoices(requestTab) : [];
   const visibleChoices = requestTab === "external" ? choices.filter((choice) => choice.section === externalSection) : choices;
@@ -3700,7 +3771,9 @@ function renderRequests() {
   const externalLink = requestTab === "external" && isManager()
     ? `<p><button class="btn btn-navy" type="button" data-open-page="external">${t("externalSupplies")}</button></p>`
     : "";
-  const sectionNav = requestTab === "external" ? externalSectionNav(externalSection, "data-external-section") : "";
+  const sectionNav = requestTab === "external"
+    ? externalSectionNav(externalSection, "data-external-section", isManager() ? pendingSectionCounts(requestClinicId) : null)
+    : "";
   const noteLabel = requestTab === "dispose" ? t("disposeNote") : t("requestNote");
   const noteRequired = requestTab === "dispose" ? "required" : "";
   const form = isStaff()
@@ -3720,9 +3793,11 @@ function renderRequests() {
     requestClinicId = "";
     const icons = CLINICS.map((clinic) => {
       const pending = (state.requests || []).filter((row) => row.clinicId === clinic.id && row.status === "pending").length;
+      const sections = pendingSectionSummary(clinic.id);
       return `<button class="module-btn" type="button" data-request-clinic="${escapeAttr(clinic.id)}">
         <span class="icon" style="background:${clinic.color}">${clinic.letter}</span>
         <span>${escapeAttr(clinicName(clinic.id))}</span>
+        ${sections ? `<span class="pending-sections">${escapeAttr(sections)}</span>` : ""}
         ${pending ? `<span class="module-count">${pending}</span>` : ""}
       </button>`;
     }).join("");
@@ -3908,6 +3983,101 @@ async function submitRequest(form) {
   alert(t("requestSent"));
 }
 
+async function recordInternalWithdrawal(req) {
+  const product = (state.supplyItems || []).find(
+    (item) => String(item.id) === String(req.productId) || itemNameKey(item.itemName) === itemNameKey(req.productName)
+  );
+  if (!product) {
+    alert(t("itemNotInWarehouse"));
+    return false;
+  }
+  if (isDental(product)) {
+    const days = daysUntil(product.expiryDate);
+    if (days != null && days < 0) {
+      alert(t("itemNotInWarehouse"));
+      return false;
+    }
+  }
+  const boxes = countUnits(req.quantity);
+  const pieces = pieceCount(boxes, product.piecesPerBox);
+  if (boxes < 1 || pieces < 1) return false;
+  if (isDental(product)) {
+    const available = trackedStock(product);
+    if (available == null) {
+      alert(t("stockRequired"));
+      return false;
+    }
+    if (available < pieces) {
+      alert(t("insufficientStock"));
+      return false;
+    }
+  }
+  const row = {
+    clinicId: req.clinicId,
+    productId: product.id,
+    productName: product.itemName || req.productName,
+    date: todayISO(),
+    quantity: pieces,
+    requester: req.createdBy || clinicName(req.clinicId),
+    unitPrice: listUnitPrice(product),
+  };
+  let result = await insertWithdrawalLog({
+    ...row,
+    affectsStock: isDental(product),
+  });
+  if (result.missing) {
+    if (isDental(product)) {
+      const stockResult = await adjustDentalStock(product, -pieces);
+      if (!stockResult.ok) {
+        alert(stockResult.error);
+        return false;
+      }
+    }
+    result = await insertWithdrawal(row);
+    if (result.error) {
+      if (isDental(product)) await adjustDentalStock(product, pieces);
+      notifyDbError(result.error);
+      return false;
+    }
+  } else if (result.error) {
+    const friendly = stockErrorMessage(result.error);
+    if (friendly) alert(friendly);
+    else notifyDbError(result.error);
+    return false;
+  } else if (isDental(product)) {
+    product.stock = stockAfterMovement(trackedStock(product), result.stock, -pieces);
+    releaseWarehouseQtyDraft(product.id);
+  }
+  const target = findClinicStockTarget(row.clinicId, row.productId, row.productName);
+  const addedToClinic = await changeClinicStock(
+    row.clinicId,
+    target ? target.productId : row.productId,
+    target ? target.expiryDate || "" : product.expiryDate || "",
+    boxes,
+    {
+      stockId: target?.id,
+      productName: target?.productName || row.productName,
+      unit: target?.unit || product.unit || "",
+      piecesPerBox: target ? undefined : product.piecesPerBox,
+    }
+  );
+  if (!addedToClinic) {
+    await deleteWithdrawal(result.row.id, row.clinicId);
+    if (isDental(product)) {
+      const before = trackedStock(product);
+      const fresh = await fetchDentalStock(product.id);
+      product.stock = stockAfterMovement(before, fresh.found ? fresh.stock : null, pieces);
+      releaseWarehouseQtyDraft(product.id);
+    }
+    return false;
+  }
+  if (!Array.isArray(state.withdrawals)) state.withdrawals = [];
+  state.withdrawals.unshift(result.row);
+  await archiveWithdrawal(result.row);
+  await recordActivity("withdrawal_add", `${clinicName(row.clinicId)} — ${row.productName} — ${row.quantity}`);
+  return result.row;
+}
+
 async function acceptRequest(id) {
   const req = (state.requests || []).find((row) => row.id === id);
   if (!req || !isManager() || req.status !== "pending" || req.applied) return;
@@ -3916,6 +4086,11 @@ async function acceptRequest(id) {
   const externalItem = (state.externalSupplies || []).find((item) => String(item.id) === String(req.productId));
   const product = state.supplyItems.find((item) => String(item.id) === String(req.productId));
   const meta = { productName: req.productName, unit: (req.kind === "external" ? externalItem?.unit : product?.unit) || "" };
+  let recordedWithdrawal = null;
+  if (req.kind === "internal") {
+    recordedWithdrawal = await recordInternalWithdrawal(req);
+    if (!recordedWithdrawal) return;
+  }
   if (req.kind === "return") {
     if (product) {
       const moved = await adjustDentalStock(product, qty);
@@ -3961,7 +4136,32 @@ async function acceptRequest(id) {
   req.reviewedBy = state.session?.username || "";
   req.reviewedAt = new Date().toISOString();
   await recordActivity("request_accept", `${requestKindLabel(req.kind)} — ${req.productName} — ${req.quantity}`);
-  await persistRequest(req);
+  const saved = await persistRequest(req);
+  if (!saved && recordedWithdrawal) {
+    await deleteWithdrawal(recordedWithdrawal.id, req.clinicId);
+    state.withdrawals = (state.withdrawals || []).filter((row) => String(row.id) !== String(recordedWithdrawal.id));
+    const withdrawn = (state.supplyItems || []).find(
+      (item) => String(item.id) === String(recordedWithdrawal.productId) || itemNameKey(item.itemName) === itemNameKey(req.productName)
+    );
+    if (withdrawn && isDental(withdrawn)) {
+      const pieces = Number(recordedWithdrawal.quantity) || pieceCount(countUnits(req.quantity), withdrawn.piecesPerBox);
+      const before = trackedStock(withdrawn);
+      const fresh = await fetchDentalStock(withdrawn.id);
+      withdrawn.stock = stockAfterMovement(before, fresh.found ? fresh.stock : null, pieces);
+      releaseWarehouseQtyDraft(withdrawn.id);
+    }
+    const target = findClinicStockTarget(req.clinicId, recordedWithdrawal.productId, recordedWithdrawal.productName || req.productName);
+    if (target) await changeClinicStock(req.clinicId, target.productId, target.expiryDate || "", -countUnits(req.quantity), { stockId: target.id, productName: target.productName });
+    req.status = "pending";
+    req.applied = false;
+    persist();
+    return;
+  }
+  if (recordedWithdrawal) {
+    renderWithdrawals();
+    renderClinicStock();
+    renderWarehouse();
+  }
 }
 
 async function rejectRequest(id) {
