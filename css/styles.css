@@ -489,6 +489,12 @@ body.role-staff [data-manager-only] { display: none !important; }
   width: 100%;
 }
 .clinic-report-btn:hover { border-color: var(--teal); }
+.report-choice-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(140px, 1fr));
+  gap: 12px;
+  max-width: 420px;
+}
 .archive-files {
   display: flex;
   flex-wrap: wrap;

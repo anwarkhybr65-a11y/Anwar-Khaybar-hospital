@@ -228,7 +228,11 @@ const I18N = {
     archive: "أرشيف",
     archiveWithdrawals: "ملفات السحوبات",
     archivePrices: "سجل الأسعار",
-    archiveCharts: "أرشيف تقارير المسحوبات",
+    archiveCharts: "أرشيف التقارير",
+    withdrawalReportsArchive: "تقارير السحوبات",
+    clinicDispenseArchive: "صرف العيادات",
+    withdrawalReports: "تقارير المسحوبات",
+    dispenseReports: "تقارير الصرف",
     archiveRequests: "الطلبات السابقة",
     searchProduct: "ابحث باسم المنتج",
     allClinics: "كل العيادات",
@@ -565,7 +569,11 @@ const I18N = {
     archive: "Archive",
     archiveWithdrawals: "Withdrawal files",
     archivePrices: "Price history",
-    archiveCharts: "Withdrawal report archive",
+    archiveCharts: "Report archive",
+    withdrawalReportsArchive: "Withdrawal reports",
+    clinicDispenseArchive: "Clinic dispensing",
+    withdrawalReports: "Withdrawal reports",
+    dispenseReports: "Dispense reports",
     archiveRequests: "Previous requests",
     searchProduct: "Search by product name",
     allClinics: "All clinics",
@@ -1465,8 +1473,12 @@ let archiveRequestYear = null;
 let archiveRequestMonth = null;
 let archiveReportYear = null;
 let archiveReportMonth = null;
+let archiveReportFolder = "";
+let archiveDispenseYear = null;
+let archiveDispenseMonth = null;
 let consumptionChart;
 let consumptionClinic = "ahmed";
+let reportChoiceClinic = "";
 let warehouseView = "dental";
 let managerClinicId = "";
 let requestClinicId = "";
@@ -2332,6 +2344,7 @@ function showDisposalReport() {
 }
 
 function showClinicReports(kind) {
+  reportChoiceClinic = "";
   document.querySelectorAll("[data-report]").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.report === kind);
   });
@@ -2345,6 +2358,64 @@ function showClinicReports(kind) {
       <span>${t("clinicReport")} — ${clinicName(c.id)}</span>
     </button>`
   ).join("");
+}
+
+function showClinicReportChoices(kind, clinicId) {
+  reportChoiceClinic = clinicId;
+  const listEl = document.getElementById("clinic-report-list");
+  if (!listEl) return;
+  listEl.hidden = false;
+  listEl.innerHTML = `<button class="btn btn-ghost" type="button" data-report-clinics-back="${escapeAttr(kind)}">${t("back")}</button>
+    <h3>${escapeAttr(clinicName(clinicId))}</h3>
+    <div class="report-choice-grid">
+      <button class="module-btn" type="button" data-report-choice="withdrawals" data-report-kind="${escapeAttr(kind)}" data-report-clinic="${escapeAttr(clinicId)}">
+        <span class="report-icon">📤</span>
+        <span>${t("withdrawalReports")}</span>
+      </button>
+      <button class="module-btn" type="button" data-report-choice="dispense" data-report-kind="${escapeAttr(kind)}" data-report-clinic="${escapeAttr(clinicId)}">
+        <span class="report-icon">💊</span>
+        <span>${t("dispenseReports")}</span>
+      </button>
+    </div>`;
+}
+
+function dispenseReportRows(kind, clinicId) {
+  const rows = (state.dispenses || []).filter((row) => row.clinicId === clinicId);
+  if (kind === "yearly") {
+    const year = String(new Date().getFullYear());
+    return rows.filter((row) => String(row.date || "").startsWith(year));
+  }
+  const month = localMonthKey();
+  return rows.filter((row) => String(row.date || "").startsWith(month));
+}
+
+function showDispenseReport(kind, clinicId) {
+  const label = reportLabel(kind);
+  const items = dispenseReportRows(kind, clinicId);
+  const sum = items.reduce((total, row) => total + (Number(row.quantity) || 0) * (Number(row.unitPrice) || 0), 0);
+  const rows = items.map(
+    (row) => `<tr>
+      <td>${escapeAttr(row.productName)}</td>
+      <td>${escapeAttr(row.date)}</td>
+      <td>${Number(row.quantity) || 0}</td>
+      <td>${(Number(row.quantity) || 0) * (Number(row.unitPrice) || 0)} ${t("currency")}</td>
+    </tr>`
+  );
+  const title = `${t("dispenseReports")} — ${label} — ${clinicName(clinicId)}`;
+  const chart = kind === "monthly" ? `<h3>${t("dispense")}</h3>${pieSvg(withdrawalShares(items))}` : "";
+  openModal(`
+    <h2>${title}</h2>
+    <div class="toolbar">
+      <button class="btn btn-navy" type="button" id="report-print">${t("print")}</button>
+    </div>
+    <div id="report-print-area">
+      <h3>${escapeAttr(clinicName(clinicId))}</h3>
+      ${items.length ? table([t("itemName"), t("date"), t("quantity"), t("amount")], rows) : `<p class="empty">${t("noData")}</p>`}
+      <p><strong>${t("clinicTotal")}:</strong> ${sum} ${t("currency")}</p>
+      ${chart}
+    </div>
+  `);
+  document.getElementById("report-print").onclick = () => printHtml(document.getElementById("report-print-area").innerHTML, title);
 }
 
 function showReport(kind, clinicId) {
@@ -2696,13 +2767,56 @@ function renderArchivePreviousRequests() {
     ${list.length ? requestArchiveTable(list) : `<p class="empty">${t("noData")}</p>`}`;
 }
 
-function renderArchiveCharts() {
-  const box = document.getElementById("archive-charts-print");
-  if (!box || !canSeePrices()) return;
+function archiveClinicTabs(clinicId) {
+  return CLINICS.map((clinic) => `<button class="subnav-btn ${clinic.id === clinicId ? "active" : ""}" type="button" data-consumption-clinic="${clinic.id}">${escapeAttr(clinicName(clinic.id))}</button>`).join("");
+}
+
+function renderWithdrawalReportArchive(clinicId) {
   const rows = archivedWithdrawals();
-  const clinicId = CLINICS.some((clinic) => clinic.id === consumptionClinic) ? consumptionClinic : CLINICS[0].id;
-  consumptionClinic = clinicId;
-  const tabs = CLINICS.map((clinic) => `<button class="subnav-btn ${clinic.id === clinicId ? "active" : ""}" type="button" data-consumption-clinic="${clinic.id}">${escapeAttr(clinicName(clinic.id))}</button>`).join("");
+  const tabs = archiveClinicTabs(clinicId);
+  if (!archiveReportYear) {
+    const years = [...new Set(rows.map((row) => String(row.date || "").slice(0, 4)).filter(Boolean))].sort().reverse();
+    const files = years.length
+      ? `<div class="archive-files">${years.map((year) => {
+          const count = rows.filter((row) => String(row.date || "").startsWith(year)).length;
+          return `<button class="archive-file" type="button" data-report-year="${year}">📁 ${year}<small>${count}</small></button>`;
+        }).join("")}</div>`
+      : `<p class="empty">${t("noData")}</p>`;
+    return `<button class="btn btn-ghost" type="button" data-archive-report-home>${t("back")}</button>
+      <h3>${t("withdrawalReportsArchive")}</h3>
+      ${files}`;
+  }
+  if (!archiveReportMonth) {
+    const months = [...new Set(rows.filter((row) => String(row.date || "").startsWith(archiveReportYear)).map((row) => String(row.date || "").slice(5, 7)).filter(Boolean))].sort();
+    const yearRows = rows.filter((row) => String(row.date || "").startsWith(archiveReportYear) && row.clinicId === clinicId);
+    return `<button class="btn btn-ghost" type="button" data-report-back="year">${t("back")}</button>
+      <h3>${t("withdrawalReportsArchive")} — ${t("yearFile")} ${archiveReportYear}</h3>
+      <div class="subnav">${tabs}</div>
+      <div class="card"><h3>${t("reportYearly")} — ${escapeAttr(clinicName(clinicId))}</h3>${pieSvg(withdrawalShares(yearRows))}</div>
+      <div class="archive-files">${months.map((month) => {
+        const count = rows.filter((row) => String(row.date || "").startsWith(`${archiveReportYear}-${month}`)).length;
+        return `<button class="archive-file" type="button" data-report-month="${month}">📄 ${monthLabel(Number(month))}<small>${count}</small></button>`;
+      }).join("")}</div>`;
+  }
+  const list = rows.filter((row) => String(row.date || "").startsWith(`${archiveReportYear}-${archiveReportMonth}`) && row.clinicId === clinicId);
+  const body = list.map((row) => `<tr>
+    <td>${escapeAttr(row.productName)}</td>
+    <td>${escapeAttr(row.date)}</td>
+    <td>${row.quantity}</td>
+    <td>${escapeAttr(row.requester || "")}</td>
+    <td>${Number(row.quantity) * Number(row.unitPrice)} ${t("currency")}</td>
+  </tr>`);
+  return `<button class="btn btn-ghost" type="button" data-report-back="month">${t("back")}</button>
+    <h3>${t("withdrawalReportsArchive")} — ${monthLabel(Number(archiveReportMonth))} ${archiveReportYear} — ${escapeAttr(clinicName(clinicId))}</h3>
+    <div class="subnav">${tabs}</div>
+    <div class="card table-wrap">${list.length ? table([t("itemName"), t("date"), t("quantity"), t("requester"), t("amount")], body) : `<p class="empty">${t("noData")}</p>`}</div>
+    <div class="card"><h3>${t("withdrawalPie")}</h3>${pieSvg(withdrawalShares(list))}</div>`;
+}
+
+function renderDispenseArchive(clinicId) {
+  const rows = (state.dispenses || []).filter((row) => row.clinicId === clinicId);
+  const allRows = state.dispenses || [];
+  const tabs = archiveClinicTabs(clinicId);
   const usage = consumptionRows(clinicId);
   const usageRows = usage.map((row) => `<tr>
     <td>${escapeAttr(row.name)}</td>
@@ -2713,64 +2827,67 @@ function renderArchiveCharts() {
     <td>${row.weekValue} ${t("currency")}</td>
     <td>${row.monthValue} ${t("currency")}</td>
   </tr>`);
-  const dispenseArchive = (state.dispenses || [])
-    .filter((row) => row.clinicId === clinicId)
-    .map((row) => `<tr>
-      <td>${escapeAttr(row.date)}</td>
-      <td>${escapeAttr(row.productName)}</td>
-      <td>${Number(row.quantity) || 0}</td>
-      <td>${(Number(row.quantity) || 0) * (Number(row.unitPrice) || 0)} ${t("currency")}</td>
-      <td class="archive-delete-col"><button class="btn btn-sm btn-danger" type="button" data-del-dispense="${escapeAttr(row.id)}">${t("deleteVendor")}</button></td>
-    </tr>`);
-  const note = state.dispensesMissing ? `<div class="clinic-alert">${t("warehouseKindNeedSql")}</div>` : "";
-  let files = "";
-  if (!archiveReportYear) {
-    const years = [...new Set(rows.map((row) => String(row.date || "").slice(0, 4)).filter(Boolean))].sort().reverse();
-    files = years.length
+  if (!archiveDispenseYear) {
+    const years = [...new Set(allRows.map((row) => String(row.date || "").slice(0, 4)).filter(Boolean))].sort().reverse();
+    const files = years.length
       ? `<div class="archive-files">${years.map((year) => {
-          const count = rows.filter((row) => String(row.date || "").startsWith(year)).length;
-          return `<button class="archive-file" type="button" data-report-year="${year}">📁 ${year}<small>${count}</small></button>`;
+          const count = allRows.filter((row) => String(row.date || "").startsWith(year)).length;
+          return `<button class="archive-file" type="button" data-dispense-year="${year}">📁 ${year}<small>${count}</small></button>`;
         }).join("")}</div>`
       : `<p class="empty">${t("noData")}</p>`;
-  } else if (!archiveReportMonth) {
-    const months = [...new Set(rows.filter((row) => String(row.date || "").startsWith(archiveReportYear)).map((row) => String(row.date || "").slice(5, 7)).filter(Boolean))].sort();
-    const yearRows = rows.filter((row) => String(row.date || "").startsWith(archiveReportYear) && row.clinicId === clinicId);
-    files = `<button class="btn btn-ghost" type="button" data-report-back="year">${t("back")}</button>
-      <h3>${t("yearFile")} ${archiveReportYear}</h3>
+    return `<button class="btn btn-ghost" type="button" data-archive-report-home>${t("back")}</button>
+      <h3>${t("clinicDispenseArchive")}</h3>
       <div class="subnav">${tabs}</div>
-      <div class="card"><h3>${t("reportYearly")} — ${escapeAttr(clinicName(clinicId))}</h3>${pieSvg(withdrawalShares(yearRows))}</div>
-      <div class="archive-files">${months.map((month) => {
-        const count = rows.filter((row) => String(row.date || "").startsWith(`${archiveReportYear}-${month}`)).length;
-        return `<button class="archive-file" type="button" data-report-month="${month}">📄 ${monthLabel(Number(month))}<small>${count}</small></button>`;
-      }).join("")}</div>`;
-  } else {
-    const list = rows.filter((row) => String(row.date || "").startsWith(`${archiveReportYear}-${archiveReportMonth}`) && row.clinicId === clinicId);
-    const body = list.map((row) => `<tr>
-      <td>${escapeAttr(row.productName)}</td>
-      <td>${escapeAttr(row.date)}</td>
-      <td>${row.quantity}</td>
-      <td>${escapeAttr(row.requester || "")}</td>
-      <td>${Number(row.quantity) * Number(row.unitPrice)} ${t("currency")}</td>
-    </tr>`);
-    files = `<button class="btn btn-ghost" type="button" data-report-back="month">${t("back")}</button>
-      <h3>${monthLabel(Number(archiveReportMonth))} ${archiveReportYear} — ${escapeAttr(clinicName(clinicId))}</h3>
-      <div class="subnav">${tabs}</div>
-      <div class="card table-wrap">${list.length ? table([t("itemName"), t("date"), t("quantity"), t("requester"), t("amount")], body) : `<p class="empty">${t("noData")}</p>`}</div>
-      <div class="card"><h3>${t("withdrawalPie")}</h3>${pieSvg(withdrawalShares(list))}</div>`;
-  }
-  box.innerHTML = `${note}
-    <div class="card">${files}</div>
-    <div class="consumption-layout">
+      ${files}
       <div class="card table-wrap">
         <h3>${t("dispense")} — ${escapeAttr(clinicName(clinicId))}</h3>
-        <div class="subnav">${tabs}</div>
         ${usageRows.length ? table([t("itemName"), t("onHand"), t("weeklyDispense"), t("monthlyDispense"), t("expectedDays"), t("weeklyValue"), t("monthlyValue")], usageRows) : `<p class="empty">${t("noData")}</p>`}
-      </div>
-    </div>
-    <div class="card table-wrap">
-      <h3>${t("consumptionArchive")}</h3>
-      ${dispenseArchive.length ? table([t("date"), t("itemName"), t("quantity"), t("amount"), ""], dispenseArchive) : `<p class="empty">${t("noData")}</p>`}
-    </div>`;
+      </div>`;
+  }
+  if (!archiveDispenseMonth) {
+    const months = [...new Set(allRows.filter((row) => String(row.date || "").startsWith(archiveDispenseYear)).map((row) => String(row.date || "").slice(5, 7)).filter(Boolean))].sort();
+    return `<button class="btn btn-ghost" type="button" data-dispense-back="year">${t("back")}</button>
+      <h3>${t("clinicDispenseArchive")} — ${t("yearFile")} ${archiveDispenseYear}</h3>
+      <div class="subnav">${tabs}</div>
+      <div class="archive-files">${months.map((month) => {
+        const count = allRows.filter((row) => String(row.date || "").startsWith(`${archiveDispenseYear}-${month}`)).length;
+        return `<button class="archive-file" type="button" data-dispense-month="${month}">📄 ${monthLabel(Number(month))}<small>${count}</small></button>`;
+      }).join("")}</div>`;
+  }
+  const list = rows.filter((row) => String(row.date || "").startsWith(`${archiveDispenseYear}-${archiveDispenseMonth}`));
+  const body = list.map((row) => `<tr>
+    <td>${escapeAttr(row.date)}</td>
+    <td>${escapeAttr(row.productName)}</td>
+    <td>${Number(row.quantity) || 0}</td>
+    <td>${(Number(row.quantity) || 0) * (Number(row.unitPrice) || 0)} ${t("currency")}</td>
+    <td class="archive-delete-col"><button class="btn btn-sm btn-danger" type="button" data-del-dispense="${escapeAttr(row.id)}">${t("deleteVendor")}</button></td>
+  </tr>`);
+  return `<button class="btn btn-ghost" type="button" data-dispense-back="month">${t("back")}</button>
+    <h3>${t("clinicDispenseArchive")} — ${monthLabel(Number(archiveDispenseMonth))} ${archiveDispenseYear} — ${escapeAttr(clinicName(clinicId))}</h3>
+    <div class="subnav">${tabs}</div>
+    <div class="card table-wrap">${list.length ? table([t("date"), t("itemName"), t("quantity"), t("amount"), ""], body) : `<p class="empty">${t("noData")}</p>`}</div>`;
+}
+
+function renderArchiveCharts() {
+  const box = document.getElementById("archive-charts-print");
+  if (!box || !canSeePrices()) return;
+  const clinicId = CLINICS.some((clinic) => clinic.id === consumptionClinic) ? consumptionClinic : CLINICS[0].id;
+  consumptionClinic = clinicId;
+  const note = state.dispensesMissing ? `<div class="clinic-alert">${t("warehouseKindNeedSql")}</div>` : "";
+  if (archiveReportFolder === "withdrawals") {
+    box.innerHTML = `${note}<div class="card">${renderWithdrawalReportArchive(clinicId)}</div>`;
+    return;
+  }
+  if (archiveReportFolder === "dispense") {
+    box.innerHTML = `${note}<div class="card">${renderDispenseArchive(clinicId)}</div>`;
+    return;
+  }
+  const withdrawalCount = archivedWithdrawals().length;
+  const dispenseCount = (state.dispenses || []).length;
+  box.innerHTML = `${note}<div class="card"><div class="archive-files">
+    <button class="archive-file" type="button" data-archive-report-file="withdrawals">📁 ${t("withdrawalReportsArchive")}<small>${withdrawalCount}</small></button>
+    <button class="archive-file" type="button" data-archive-report-file="dispense">📁 ${t("clinicDispenseArchive")}<small>${dispenseCount}</small></button>
+  </div></div>`;
 }
 
 function drawConsumptionChart(labels, values) {
@@ -4925,7 +5042,14 @@ document.querySelectorAll("#page-archive [data-archive]").forEach((btn) => {
     btn.classList.add("active");
     document.querySelectorAll("#page-archive .subpage").forEach((p) => p.classList.remove("active"));
     document.getElementById("archive-" + btn.dataset.archive).classList.add("active");
-    if (btn.dataset.archive === "charts") requestAnimationFrame(() => renderArchiveCharts());
+    if (btn.dataset.archive === "charts") {
+      archiveReportFolder = "";
+      archiveReportYear = null;
+      archiveReportMonth = null;
+      archiveDispenseYear = null;
+      archiveDispenseMonth = null;
+      requestAnimationFrame(() => renderArchiveCharts());
+    }
     if (btn.dataset.archive === "requests") renderArchivePreviousRequests();
   });
 });
@@ -5046,6 +5170,26 @@ document.getElementById("page-archive").addEventListener("click", async (e) => {
     renderArchivePreviousRequests();
     return;
   }
+  const reportFile = e.target.closest("[data-archive-report-file]");
+  if (reportFile) {
+    archiveReportFolder = reportFile.dataset.archiveReportFile;
+    archiveReportYear = null;
+    archiveReportMonth = null;
+    archiveDispenseYear = null;
+    archiveDispenseMonth = null;
+    renderArchiveCharts();
+    return;
+  }
+  const reportHome = e.target.closest("[data-archive-report-home]");
+  if (reportHome) {
+    archiveReportFolder = "";
+    archiveReportYear = null;
+    archiveReportMonth = null;
+    archiveDispenseYear = null;
+    archiveDispenseMonth = null;
+    renderArchiveCharts();
+    return;
+  }
   const reportYear = e.target.closest("[data-report-year]");
   if (reportYear) {
     archiveReportYear = reportYear.dataset.reportYear;
@@ -5063,6 +5207,26 @@ document.getElementById("page-archive").addEventListener("click", async (e) => {
   if (reportBack) {
     if (reportBack.dataset.reportBack === "year") archiveReportYear = null;
     archiveReportMonth = null;
+    renderArchiveCharts();
+    return;
+  }
+  const dispenseYear = e.target.closest("[data-dispense-year]");
+  if (dispenseYear) {
+    archiveDispenseYear = dispenseYear.dataset.dispenseYear;
+    archiveDispenseMonth = null;
+    renderArchiveCharts();
+    return;
+  }
+  const dispenseMonth = e.target.closest("[data-dispense-month]");
+  if (dispenseMonth) {
+    archiveDispenseMonth = dispenseMonth.dataset.dispenseMonth;
+    renderArchiveCharts();
+    return;
+  }
+  const dispenseBack = e.target.closest("[data-dispense-back]");
+  if (dispenseBack) {
+    if (dispenseBack.dataset.dispenseBack === "year") archiveDispenseYear = null;
+    archiveDispenseMonth = null;
     renderArchiveCharts();
   }
 });
@@ -5617,8 +5781,23 @@ document.getElementById("page-cleaning-withdrawals").addEventListener("click", a
 });
 
 document.getElementById("clinic-report-list").addEventListener("click", (e) => {
+  const back = e.target.closest("[data-report-clinics-back]");
+  if (back) {
+    showClinicReports(back.dataset.reportClinicsBack);
+    return;
+  }
+  const choice = e.target.closest("[data-report-choice]");
+  if (choice) {
+    if (choice.dataset.reportChoice === "dispense") showDispenseReport(choice.dataset.reportKind, choice.dataset.reportClinic);
+    else showReport(choice.dataset.reportKind, choice.dataset.reportClinic);
+    return;
+  }
   const btn = e.target.closest("[data-report-clinic]");
   if (!btn) return;
+  if (btn.dataset.reportKind === "monthly" || btn.dataset.reportKind === "yearly") {
+    showClinicReportChoices(btn.dataset.reportKind, btn.dataset.reportClinic);
+    return;
+  }
   showReport(btn.dataset.reportKind, btn.dataset.reportClinic);
 });
 
