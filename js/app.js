@@ -305,9 +305,6 @@ const I18N = {
     itemType: "النوع",
     vendor: "المورد",
     price: "السعر",
-    actualPrice: "السعر الفعلي",
-    actualPriceHint: "مرجع للخصومات وتغييرات السعر فقط. سحب الصنف يُحسب من خانة السعر.",
-    actualPriceNeedSql: "شغّل ملف sql/add_actual_price.sql مرة واحدة حتى يُحفظ السعر الفعلي.",
     bestPrices: "أفضل الأسعار",
     bestVendor: "أفضل مورد",
     lastUpdate: "تاريخ آخر تحديث",
@@ -648,9 +645,6 @@ const I18N = {
     itemType: "Type",
     vendor: "Supplier",
     price: "Price",
-    actualPrice: "Actual price",
-    actualPriceHint: "Reference only for discounts and price changes. Withdrawals use the price field.",
-    actualPriceNeedSql: "Run sql/add_actual_price.sql once so the actual price can be saved.",
     bestPrices: "Best prices",
     bestVendor: "Best supplier",
     lastUpdate: "Last update",
@@ -1170,42 +1164,9 @@ function itemPrice(item) {
   return Number(item.price != null ? item.price : item.bestPrice) || 0;
 }
 
-function paidPrice(item) {
-  if (!item) return 0;
-  if (item.actualPrice == null || item.actualPrice === "") return itemPrice(item);
-  const value = Number(item.actualPrice);
-  return Number.isFinite(value) && value >= 0 ? value : itemPrice(item);
-}
-
 function listUnitPrice(item, perBox) {
   if (!item) return 0;
   return itemPrice(item) / packSize(perBox == null ? item.piecesPerBox : perBox);
-}
-
-function readPaidPrice(actual, list) {
-  const listPrice = Number(list) || 0;
-  if (actual == null || String(actual).trim() === "") return listPrice;
-  const value = Number(actual);
-  return Number.isFinite(value) && value >= 0 ? value : listPrice;
-}
-
-function bindActualPriceFields(root = document) {
-  root.querySelectorAll("[data-actual-price]").forEach((actual) => {
-    if (actual.dataset.bound) return;
-    const price = actual.closest("form")?.querySelector("[data-list-price]");
-    if (!price) return;
-    actual.dataset.bound = "1";
-    let custom = actual.value !== "" && actual.value !== price.value;
-    price.addEventListener("input", () => {
-      if (!custom) actual.value = price.value;
-    });
-    actual.addEventListener("input", () => {
-      custom = actual.value !== price.value;
-    });
-    actual.closest("form")?.addEventListener("reset", () => {
-      custom = false;
-    });
-  });
 }
 
 function isEmergency(item) {
@@ -1320,10 +1281,9 @@ function applySavedSupply(item, row) {
   const expiryDate = row.expiryDate === undefined ? item.expiryDate || "" : row.expiryDate || "";
   const damaged = row.damaged === undefined ? item.damaged === true : row.damaged === true;
   const minStock = row.minStock === undefined ? item.minStock : row.minStock;
-  const actualPrice = row.actualPrice === undefined ? item.actualPrice : row.actualPrice;
   const piecesPerBox = row.piecesPerBox === undefined ? item.piecesPerBox : row.piecesPerBox;
   const warehouse = row.warehouse || item.warehouse || "dental";
-  Object.assign(item, row, { expiryDate, damaged, minStock, actualPrice, piecesPerBox, warehouse });
+  Object.assign(item, row, { expiryDate, damaged, minStock, piecesPerBox, warehouse });
 }
 
 function bestOffer(name, item) {
@@ -1564,7 +1524,6 @@ function supplyRows(items, includeStock) {
       <td>${item.type}</td>
       <td>${supplierById(item.supplierId)?.name || ""}</td>
       <td>${itemPrice(item)} ${t("currency")}${isBest ? ` <span class="badge badge-best">${t("cheapest")}</span>` : ""}</td>
-      <td>${paidPrice(item)} ${t("currency")}</td>
       <td>${best ? itemPrice(best) + " " + t("currency") : ""}</td>
       <td>${best ? supplierById(best.supplierId)?.name || "" : ""}</td>
       ${stockCell}
@@ -1579,7 +1538,7 @@ function supplyRows(items, includeStock) {
 }
 
 function supplyItemHeaders(includeStock) {
-  const headers = [t("itemName"), t("unitSize"), t("itemType"), t("vendor"), t("price"), t("actualPrice"), t("bestPrices"), t("bestVendor")];
+  const headers = [t("itemName"), t("unitSize"), t("itemType"), t("vendor"), t("price"), t("bestPrices"), t("bestVendor")];
   if (includeStock) headers.push(t("stockQty"), t("minStock"), t("expiryDate"), t("damaged"));
   headers.push(t("lastUpdate"), "");
   return headers;
@@ -1839,8 +1798,7 @@ function warehouseAddForm(kind) {
       <div><label>${t("unitSize")}</label><input name="unit" required /></div>
       <div><label>${t("itemType")}</label><input name="type" required /></div>
       <div><label>${t("vendor")}</label><select name="supplierId">${supplierOptions}</select></div>
-      <div><label>${t("price")}</label><input name="price" data-list-price type="number" min="0" step="0.01" required /></div>
-      <div><label>${t("actualPrice")}</label><input name="actualPrice" data-actual-price type="number" min="0" step="0.01" /><p class="field-hint">${t("actualPriceHint")}</p></div>
+      <div><label>${t("price")}</label><input name="price" type="number" min="0" step="0.01" required /></div>
       <div><label>${t("piecesPerBox")}</label><input name="piecesPerBox" type="number" min="1" step="1" value="1" required /></div>
       <div><label>${t("boxQty")}</label><input name="boxes" type="number" min="0" step="1" value="0" /></div>
       <div><label>${t("pieceQty")}</label><input name="pieces" type="number" min="0" step="1" value="0" readonly /><p class="field-hint">${t("pieceQtyHint")}</p></div>
@@ -1927,7 +1885,6 @@ function renderWarehouse() {
   });
   const sqlNote = warehouseView !== "dental" && state.warehouseKindReady === false ? `<div class="clinic-alert">${t("warehouseKindNeedSql")}</div>` : "";
   box.innerHTML = `<h3>${escapeAttr(warehouseName(warehouseView))}</h3>${sqlNote}${table([t("itemName"), t("unitSize"), t("itemType"), t("stockQty"), t("minStock"), t("expiryDate"), t("damaged"), t("saveStock"), ""], rows)}`;
-  bindActualPriceFields();
 }
 
 function renderPriceDiffs() {
@@ -2658,7 +2615,6 @@ function exportReportPdf(kind, label) {
 function openModal(html) {
   document.getElementById("modal-body").innerHTML = html;
   document.getElementById("modal").classList.add("open");
-  bindActualPriceFields(document.getElementById("modal"));
 }
 
 function closeModal() {
@@ -2707,8 +2663,7 @@ function openEditItem(itemId) {
       <div><label>${t("unitSize")}</label><input id="ei-unit" value="${escapeAttr(item.unit)}" required /></div>
       <div><label>${t("itemType")}</label><input id="ei-type" value="${escapeAttr(item.type)}" required /></div>
       <div><label>${t("vendor")}</label><select id="ei-supplier" required>${sOpts}</select></div>
-      <div><label>${t("price")}</label><input id="ei-price" data-list-price type="number" min="0" step="0.01" value="${itemPrice(item)}" required /></div>
-      <div><label>${t("actualPrice")}</label><input id="ei-actual-price" data-actual-price type="number" min="0" step="0.01" value="${paidPrice(item)}" /><p class="field-hint">${t("actualPriceHint")}</p></div>
+      <div><label>${t("price")}</label><input id="ei-price" type="number" min="0" step="0.01" value="${itemPrice(item)}" required /></div>
       ${isDental(item) ? `<div><label>${t("stockQty")}</label><input id="ei-stock" type="number" min="0" step="1" value="${trackedStock(item) == null ? "" : trackedStock(item)}" required /></div>
       <div><label>${t("minStock")}</label><input id="ei-min-stock" type="number" min="0" step="1" value="${alertThreshold(item.minStock)}" required /></div>
       <div><label>${t("expiryDate")}</label><input id="ei-expiry" type="date" value="${escapeAttr(item.expiryDate)}" /></div>
@@ -4660,7 +4615,6 @@ async function syncExternalStockToWarehouse(item, { preserveQuantity = false, ap
     supplierId: item.supplierId || "",
     supplierName: item.supplierName || "",
     price: Number(item.price) || 0,
-    actualPrice: item.actualPrice != null && item.actualPrice !== "" ? item.actualPrice : existing?.actualPrice,
     stock: applyQuantity ? Number(item.stock) || 0 : preserveQuantity && existing ? existing.stock : null,
     expiryDate: applyQuantity ? item.expiryDate || "" : preserveQuantity && existing ? existing.expiryDate || "" : "",
     damaged: preserveQuantity && existing ? existing.damaged === true : false,
@@ -4672,14 +4626,13 @@ async function syncExternalStockToWarehouse(item, { preserveQuantity = false, ap
   const row = result.row;
   if (row.expiryDate === undefined) row.expiryDate = mirror.expiryDate;
   if (row.damaged === undefined) row.damaged = false;
-  if (row.actualPrice === undefined) row.actualPrice = mirror.actualPrice;
   if (row.minStock === undefined) row.minStock = mirror.minStock;
   const index = (state.supplyItems || []).findIndex(
     (entry) => String(entry.sourceId) === String(item.id) || String(entry.id) === String(row.id)
   );
   if (index >= 0) state.supplyItems[index] = { ...state.supplyItems[index], ...row, category: "dental" };
   else state.supplyItems.unshift({ ...row, category: "dental" });
-  return { ok: true, minStockSkipped: result.minStockSkipped === true, actualPriceSkipped: result.actualPriceSkipped === true };
+  return { ok: true, minStockSkipped: result.minStockSkipped === true };
 }
 
 async function addExternalSupply(form) {
@@ -4694,7 +4647,6 @@ async function addExternalSupply(form) {
     supplierId: "",
     supplierName: "",
     price: 0,
-    actualPrice: 0,
     minStock: DEFAULT_LOW_STOCK,
     stock: 0,
     expiryDate: "",
@@ -4796,7 +4748,6 @@ async function saveExternalSection(id, section) {
       section: saved.row.section || next,
       stock: item.stock,
       expiryDate: item.expiryDate,
-      actualPrice: saved.row.actualPrice === undefined ? item.actualPrice : saved.row.actualPrice,
     });
   }
   await recordActivity("external_update", `${item.itemName} — ${t(EXTERNAL_SECTIONS.find(([key]) => key === next)?.[1] || "sectionGeneral")}`);
@@ -4859,8 +4810,7 @@ function renderCleaning() {
           <div><label>${t("unitSize")}</label><input name="unit" required /></div>
           <div><label>${t("itemType")}</label><input name="type" required /></div>
           <div><label>${t("vendor")}</label><select name="supplierId">${cleaningSupplierOptions("")}</select></div>
-          <div><label>${t("price")}</label><input name="price" data-list-price type="number" min="0" step="0.01" required /></div>
-          <div><label>${t("actualPrice")}</label><input name="actualPrice" data-actual-price type="number" min="0" step="0.01" /><p class="field-hint">${t("actualPriceHint")}</p></div>
+          <div><label>${t("price")}</label><input name="price" type="number" min="0" step="0.01" required /></div>
           <div><label>${t("stockQty")}</label><input name="stock" type="number" min="0" step="1" required /></div>
           <div><label>${t("minStock")}</label><input name="minStock" type="number" min="0" step="1" value="1" required /></div>
           <div class="full"><button class="btn btn-primary" type="submit">${t("saveItem")}</button></div>
@@ -4868,7 +4818,7 @@ function renderCleaning() {
       </div>`
     : "";
   const headers = isManager()
-    ? [t("itemName"), t("unitSize"), t("itemType"), t("vendor"), t("price"), t("actualPrice"), t("stockQty"), t("minStock"), ""]
+    ? [t("itemName"), t("unitSize"), t("itemType"), t("vendor"), t("price"), t("stockQty"), t("minStock"), ""]
     : [t("itemName"), t("unitSize"), t("itemType"), t("stockQty")];
   const rows = visible.map((item) => {
     const low = Number(item.stock) <= Number(item.minStock);
@@ -4887,7 +4837,6 @@ function renderCleaning() {
       <td>${escapeAttr(item.type)}</td>
       <td>${escapeAttr(supplier)}</td>
       <td>${Number(item.price) || 0} ${t("currency")}</td>
-      <td>${paidPrice(item)} ${t("currency")}</td>
       <td class="${low ? "stock-low" : ""}">${Number(item.stock) || 0}</td>
       <td>${Number(item.minStock) || 0}</td>
       <td>
@@ -4949,8 +4898,7 @@ function openEditCleaning(id) {
       <div><label>${t("unitSize")}</label><input name="unit" value="${escapeAttr(item.unit)}" required /></div>
       <div><label>${t("itemType")}</label><input name="type" value="${escapeAttr(item.type)}" required /></div>
       <div><label>${t("vendor")}</label><select name="supplierId">${cleaningSupplierOptions(item.supplierId)}</select></div>
-      <div><label>${t("price")}</label><input name="price" data-list-price type="number" min="0" step="0.01" value="${Number(item.price) || 0}" required /></div>
-      <div><label>${t("actualPrice")}</label><input name="actualPrice" data-actual-price type="number" min="0" step="0.01" value="${paidPrice(item)}" /><p class="field-hint">${t("actualPriceHint")}</p></div>
+      <div><label>${t("price")}</label><input name="price" type="number" min="0" step="0.01" value="${Number(item.price) || 0}" required /></div>
       <div><label>${t("stockQty")}</label><input name="stock" type="number" min="0" step="1" value="${Number(item.stock) || 0}" required /></div>
       <div><label>${t("minStock")}</label><input name="minStock" type="number" min="0" step="1" value="${Number(item.minStock) || 0}" required /></div>
       <div class="full"><button class="btn btn-primary" type="submit">${t("saveItem")}</button></div>
@@ -4973,11 +4921,9 @@ async function saveCleaningRecord(item, action) {
     notifyDbError(saved.error);
     return null;
   }
-  if (saved.row && saved.row.actualPrice === undefined) saved.row.actualPrice = item.actualPrice;
   const index = (state.cleaningItems || []).findIndex((row) => String(row.id) === String(saved.row.id) || String(row.id) === String(item.id));
   if (index >= 0) state.cleaningItems[index] = saved.row;
   else state.cleaningItems.unshift(saved.row);
-  if (saved.actualPriceSkipped) alert(t("actualPriceNeedSql"));
   await recordActivity(action, item.itemName);
   return saved.row;
 }
@@ -4994,7 +4940,6 @@ async function addCleaningItem(form) {
     supplierId,
     supplierName: supplierById(supplierId)?.name || "",
     price: Number(data.get("price")) || 0,
-    actualPrice: readPaidPrice(data.get("actualPrice"), data.get("price")),
     stock: Number(data.get("stock")) || 0,
     minStock: Number(data.get("minStock")) || 0,
   };
@@ -5017,7 +4962,6 @@ async function saveEditedCleaning(form) {
   item.supplierId = supplierId;
   item.supplierName = supplierById(supplierId)?.name || "";
   item.price = Number(data.get("price")) || 0;
-  item.actualPrice = readPaidPrice(data.get("actualPrice"), item.price);
   item.stock = Number(data.get("stock")) || 0;
   item.minStock = Number(data.get("minStock")) || 0;
   if (!item.itemName) return;
@@ -5132,7 +5076,6 @@ function renderAll() {
   renderExternalSupplies();
   renderCleaning();
   renderCleaningWithdrawals();
-  bindActualPriceFields();
   syncAllPieceQty();
   rememberRenderedWarehouseInputs();
 }
@@ -5518,7 +5461,6 @@ async function addWarehouseItem(form) {
     type: String(data.get("type") || "").trim(),
     supplierId: data.get("supplierId"),
     price: Number(data.get("price")) || 0,
-    actualPrice: readPaidPrice(data.get("actualPrice"), data.get("price")),
     piecesPerBox: packSize(data.get("piecesPerBox")),
     stock: totalPieces(data.get("boxes"), data.get("pieces"), data.get("piecesPerBox")),
     minStock: alertThreshold(data.get("minStock")),
@@ -5535,13 +5477,11 @@ async function addWarehouseItem(form) {
   if (!result.row.warehouse) result.row.warehouse = warehouse;
   if (result.row.expiryDate === undefined) result.row.expiryDate = item.expiryDate;
   if (result.row.minStock === undefined) result.row.minStock = item.minStock;
-  if (result.row.actualPrice === undefined) result.row.actualPrice = item.actualPrice;
   state.supplyItems.unshift(result.row);
   await logPrice(result.row);
   if (item.stock > 0) await recordWarehouseInput(result.row, item.stock);
   await recordActivity("supply_add", `${warehouseName(warehouse)} — ${item.itemName}`);
   if (result.minStockSkipped) alert(t("minStockNeedSql"));
-  if (result.actualPriceSkipped) alert(t("actualPriceNeedSql"));
   if (result.packSkipped) alert(t("packNeedSql"));
   form.reset();
   persist();
@@ -5993,7 +5933,6 @@ document.querySelectorAll("[data-supply-form]").forEach((form) => {
       type: data.get("type").trim(),
       supplierId: data.get("supplierId"),
       price: Number(data.get("price")),
-      actualPrice: readPaidPrice(data.get("actualPrice"), data.get("price")),
       piecesPerBox: form.dataset.supplyForm === "emergency" ? undefined : packSize(data.get("piecesPerBox")),
       stock: form.dataset.supplyForm === "emergency" ? null : totalPieces(data.get("boxes"), data.get("pieces"), data.get("piecesPerBox")),
       minStock: form.dataset.supplyForm === "emergency" ? undefined : alertThreshold(data.get("minStock")),
@@ -6010,14 +5949,12 @@ document.querySelectorAll("[data-supply-form]").forEach((form) => {
     if (result.row.expiryDate === undefined) result.row.expiryDate = item.expiryDate || "";
     if (result.row.damaged === undefined) result.row.damaged = item.damaged === true;
     if (result.row.minStock === undefined) result.row.minStock = item.minStock;
-    if (result.row.actualPrice === undefined) result.row.actualPrice = item.actualPrice;
     if (!result.row.warehouse) result.row.warehouse = item.warehouse || "dental";
     state.supplyItems.unshift(result.row);
     await logPrice(result.row);
     if (item.category !== "emergency" && Number(item.stock) > 0) await recordWarehouseInput(result.row, Number(item.stock));
     await recordActivity("supply_add", item.itemName);
     if (result.minStockSkipped) alert(t("minStockNeedSql"));
-    if (result.actualPriceSkipped) alert(t("actualPriceNeedSql"));
     if (result.packSkipped) alert(t("packNeedSql"));
     form.reset();
     persist();
@@ -6192,8 +6129,6 @@ document.getElementById("modal").addEventListener("submit", async (e) => {
       item.type = document.getElementById("ei-type").value.trim();
       item.supplierId = document.getElementById("ei-supplier").value;
       item.price = Number(document.getElementById("ei-price").value);
-      const actualInput = document.getElementById("ei-actual-price");
-      if (actualInput) item.actualPrice = readPaidPrice(actualInput.value, item.price);
       const stockInput = document.getElementById("ei-stock");
       if (stockInput) item.stock = Number(stockInput.value);
       const minInput = document.getElementById("ei-min-stock");
@@ -6212,7 +6147,6 @@ document.getElementById("modal").addEventListener("submit", async (e) => {
       await logPrice(item);
       await recordActivity("supply_update", item.itemName);
       if (result.minStockSkipped) alert(t("minStockNeedSql"));
-      if (result.actualPriceSkipped) alert(t("actualPriceNeedSql"));
       persist();
     }
     closeModal();

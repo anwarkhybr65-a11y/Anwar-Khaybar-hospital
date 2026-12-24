@@ -192,9 +192,7 @@ function missingTable(error) {
 
 let dentalExpiryReady = null;
 let dentalMinStockReady = null;
-let dentalActualReady = null;
 let dentalPackReady = null;
-let emergencyActualReady = null;
 
 export async function ensureDentalExpiryColumns() {
   if (dentalExpiryReady != null) return dentalExpiryReady;
@@ -221,19 +219,6 @@ export async function ensureDentalPackColumn() {
   return dentalPackReady === true;
 }
 
-function storedActualPrice(item) {
-  if (item.actualPrice == null || item.actualPrice === "") return Number(item.price) || 0;
-  const value = Number(item.actualPrice);
-  return Number.isFinite(value) && value >= 0 ? value : Number(item.price) || 0;
-}
-
-export async function ensureDentalActualPriceColumn() {
-  if (dentalActualReady != null) return dentalActualReady;
-  const { error } = await supabase.from("dental_warehouse").select("actual_price").limit(1);
-  dentalActualReady = !error;
-  return dentalActualReady === true;
-}
-
 let dentalWarehouseKindReady = null;
 
 export async function ensureDentalWarehouseKindColumn() {
@@ -241,13 +226,6 @@ export async function ensureDentalWarehouseKindColumn() {
   const { error } = await supabase.from("dental_warehouse").select("warehouse").limit(1);
   dentalWarehouseKindReady = !error;
   return dentalWarehouseKindReady === true;
-}
-
-export async function ensureEmergencyActualPriceColumn() {
-  if (emergencyActualReady != null) return emergencyActualReady;
-  const { error } = await supabase.from("emergency_supplies").select("actual_price").limit(1);
-  emergencyActualReady = !error;
-  return emergencyActualReady === true;
 }
 
 function dentalPayload(item, suppliers = []) {
@@ -270,7 +248,6 @@ function dentalPayload(item, suppliers = []) {
     const minStock = Math.floor(Number(item.minStock));
     payload.min_stock = Number.isFinite(minStock) && minStock >= 0 ? minStock : 2;
   }
-  if (dentalActualReady) payload.actual_price = storedActualPrice(item);
   if (dentalPackReady) {
     const piecesPerBox = Math.floor(Number(item.piecesPerBox));
     payload.pieces_per_box = Number.isFinite(piecesPerBox) && piecesPerBox > 0 ? piecesPerBox : 1;
@@ -286,10 +263,8 @@ function emergencyPayload(item, suppliers = []) {
   const payload = dentalPayload(item, suppliers);
   delete payload.stock;
   delete payload.min_stock;
-  delete payload.actual_price;
   delete payload.warehouse;
   delete payload.pieces_per_box;
-  if (emergencyActualReady) payload.actual_price = storedActualPrice(item);
   payload.supplier_name = vendor?.name || item.supplierName || "";
   return payload;
 }
@@ -305,7 +280,6 @@ export function mapDentalRow(row) {
     supplierId: row.supplier_id || "",
     supplierName: row.supplier_name || "",
     price: Number(row.price) || 0,
-    actualPrice: "actual_price" in row && row.actual_price != null && row.actual_price !== "" ? Number(row.actual_price) : undefined,
     stock: row.stock == null || row.stock === "" ? null : Number(row.stock),
     minStock: "min_stock" in row ? Number(row.min_stock) || 0 : undefined,
     piecesPerBox: "pieces_per_box" in row ? Number(row.pieces_per_box) || 1 : undefined,
@@ -417,50 +391,42 @@ export async function fetchSupplies() {
 
 export async function insertSupply(item, suppliers) {
   let minStockSkipped = false;
-  let actualPriceSkipped = false;
   let packSkipped = false;
   if (item?.category !== "emergency") {
     await ensureDentalExpiryColumns();
     await ensureDentalWarehouseKindColumn();
     minStockSkipped = !(await ensureDentalMinStockColumn());
-    actualPriceSkipped = !(await ensureDentalActualPriceColumn());
     packSkipped = !(await ensureDentalPackColumn());
-  } else {
-    actualPriceSkipped = !(await ensureEmergencyActualPriceColumn());
   }
   const table = item?.category === "emergency" ? "emergency_supplies" : "dental_warehouse";
   const mapFn = item?.category === "emergency" ? mapEmergencyRow : mapDentalRow;
   const payloadFn = item?.category === "emergency" ? emergencyPayload : dentalPayload;
   const saved = await saveInventoryItem(table, item, suppliers, mapFn, payloadFn);
-  if (!saved.missing) return { row: saved.row, error: saved.error, minStockSkipped, actualPriceSkipped, packSkipped };
+  if (!saved.missing) return { row: saved.row, error: saved.error, minStockSkipped, packSkipped };
   const base = supplyPayload(item, suppliers);
   const { data, error } = await insertWithFallback("supplies", [base]);
-  if (!data) return { row: null, error: errorText(error), minStockSkipped: true, actualPriceSkipped: true };
-  return { row: mapSupplyRow(data), error: null, minStockSkipped: true, actualPriceSkipped: true };
+  if (!data) return { row: null, error: errorText(error), minStockSkipped: true };
+  return { row: mapSupplyRow(data), error: null, minStockSkipped: true };
 }
 
 export async function updateSupply(item, suppliers) {
   let minStockSkipped = false;
-  let actualPriceSkipped = false;
   let packSkipped = false;
   if (item?.category !== "emergency") {
     await ensureDentalExpiryColumns();
     await ensureDentalWarehouseKindColumn();
     minStockSkipped = !(await ensureDentalMinStockColumn());
-    actualPriceSkipped = !(await ensureDentalActualPriceColumn());
     packSkipped = !(await ensureDentalPackColumn());
-  } else {
-    actualPriceSkipped = !(await ensureEmergencyActualPriceColumn());
   }
   const table = item?.category === "emergency" ? "emergency_supplies" : "dental_warehouse";
   const mapFn = item?.category === "emergency" ? mapEmergencyRow : mapDentalRow;
   const payloadFn = item?.category === "emergency" ? emergencyPayload : dentalPayload;
   const saved = await saveInventoryItem(table, item, suppliers, mapFn, payloadFn);
-  if (!saved.missing) return { row: saved.row, error: saved.error, minStockSkipped, actualPriceSkipped, packSkipped };
-  if (!isUuid(item.id)) return { row: { ...item }, error: null, minStockSkipped: true, actualPriceSkipped: true };
+  if (!saved.missing) return { row: saved.row, error: saved.error, minStockSkipped, packSkipped };
+  if (!isUuid(item.id)) return { row: { ...item }, error: null, minStockSkipped: true };
   const { data, error } = await supabase.from("supplies").update(supplyPayload(item, suppliers)).eq("id", item.id).select().single();
-  if (error) return { row: null, error: error.message, minStockSkipped: true, actualPriceSkipped: true };
-  return { row: mapSupplyRow(data), error: null, minStockSkipped: true, actualPriceSkipped: true };
+  if (error) return { row: null, error: error.message, minStockSkipped: true };
+  return { row: mapSupplyRow(data), error: null, minStockSkipped: true };
 }
 
 async function deleteFromTable(table, id) {
@@ -959,7 +925,6 @@ export function mapExternalSupply(row) {
     supplierId: row.supplier_id || "",
     supplierName: row.supplier_name || "",
     price: Number(row.price) || 0,
-    actualPrice: "actual_price" in row && row.actual_price != null && row.actual_price !== "" ? Number(row.actual_price) : undefined,
     stock: Number(row.stock) || 0,
     expiryDate: row.expiry_date ? String(row.expiry_date).slice(0, 10) : "",
     section: "section" in row ? row.section || "general" : undefined,
@@ -976,7 +941,6 @@ function externalSupplyPayload(row) {
     supplier_id: String(row.supplierId || ""),
     supplier_name: row.supplierName || "",
     price: Number(row.price) || 0,
-    actual_price: storedActualPrice(row),
     stock: Number(row.stock) || 0,
     expiry_date: row.expiryDate || null,
     section: EXTERNAL_SECTION_IDS.has(row.section) ? row.section : "general",
@@ -987,15 +951,7 @@ export async function fetchExternalSupplies() {
   return fetchOptional("external_supplies", mapExternalSupply, { column: "item_name", ascending: true });
 }
 
-let externalActualReady = null;
 let externalSectionReady = null;
-
-export async function ensureExternalActualPriceColumn() {
-  if (externalActualReady != null) return externalActualReady;
-  const { error } = await supabase.from("external_supplies").select("actual_price").limit(1);
-  externalActualReady = !error;
-  return externalActualReady === true;
-}
 
 export async function ensureExternalSectionColumn() {
   if (externalSectionReady != null) return externalSectionReady;
@@ -1005,21 +961,18 @@ export async function ensureExternalSectionColumn() {
 }
 
 export async function saveExternalSupply(row) {
-  const ready = await ensureExternalActualPriceColumn();
   const sectionReady = await ensureExternalSectionColumn();
   const payload = externalSupplyPayload(row);
-  if (!ready) delete payload.actual_price;
   if (!sectionReady) delete payload.section;
   let saved = await saveUuidRow("external_supplies", row, payload, mapExternalSupply);
   const missingQtyColumns = saved.error && /stock|expiry_date/.test(saved.error) && /column|schema cache/i.test(saved.error);
-  if (!missingQtyColumns) return { ...saved, actualPriceSkipped: !ready, sectionSkipped: !sectionReady };
+  if (!missingQtyColumns) return { ...saved, sectionSkipped: !sectionReady };
   const basic = { ...payload };
   delete basic.stock;
   delete basic.expiry_date;
-  delete basic.actual_price;
   saved = await saveUuidRow("external_supplies", row, basic, mapExternalSupply);
   if (!saved.error) saved.stockSkipped = true;
-  return { ...saved, actualPriceSkipped: true, sectionSkipped: !sectionReady };
+  return { ...saved, sectionSkipped: !sectionReady };
 }
 
 export async function deleteExternalSupply(id) {
@@ -1072,7 +1025,6 @@ export function mapCleaningItem(row) {
     supplierId: row.supplier_id || "",
     supplierName: row.supplier_name || "",
     price: Number(row.price) || 0,
-    actualPrice: "actual_price" in row && row.actual_price != null && row.actual_price !== "" ? Number(row.actual_price) : undefined,
     stock: Number(row.stock) || 0,
     minStock: Number(row.min_stock) || 0,
   };
@@ -1086,7 +1038,6 @@ function cleaningItemPayload(row) {
     supplier_id: String(row.supplierId || ""),
     supplier_name: row.supplierName || "",
     price: Number(row.price) || 0,
-    actual_price: storedActualPrice(row),
     stock: Number(row.stock) || 0,
     min_stock: Number(row.minStock) || 0,
     updated_at: new Date().toISOString(),
@@ -1122,21 +1073,8 @@ export async function fetchCleaningInventory() {
   return fetchOptional("cleaning_inventory", mapCleaningItem, { column: "item_name", ascending: true });
 }
 
-let cleaningActualReady = null;
-
-async function ensureCleaningActualPriceColumn() {
-  if (cleaningActualReady != null) return cleaningActualReady;
-  const { error } = await supabase.from("cleaning_inventory").select("actual_price").limit(1);
-  cleaningActualReady = !error;
-  return cleaningActualReady === true;
-}
-
 export async function saveCleaningItem(row) {
-  const ready = await ensureCleaningActualPriceColumn();
-  const payload = cleaningItemPayload(row);
-  if (!ready) delete payload.actual_price;
-  const saved = await saveUuidRow("cleaning_inventory", row, payload, mapCleaningItem);
-  return { ...saved, actualPriceSkipped: !ready };
+  return saveUuidRow("cleaning_inventory", row, cleaningItemPayload(row), mapCleaningItem);
 }
 
 export async function deleteCleaningItem(id) {
