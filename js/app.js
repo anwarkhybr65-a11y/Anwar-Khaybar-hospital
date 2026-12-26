@@ -3515,22 +3515,23 @@ function renderClinicStock() {
     return;
   }
   const assigned = clinicAssignedRows(managerClinicId);
-  const groups = EXTERNAL_SECTIONS.map(([id, key]) => {
-    const rows = assigned
-      .filter((row) => clinicItemSection(row) === id)
-      .slice()
-      .sort((a, b) => String(a.productName || "").localeCompare(String(b.productName || ""), state.lang === "ar" ? "ar" : "en"));
-    return `<div class="card table-wrap" id="clinic-section-${id}">
-      <h3>${t(key)} ${alertCountBadge(clinicPlaceAlertCount(managerClinicId, id))}</h3>
-      ${rows.length ? clinicTable(rows, true) : `<p class="empty">${t("noExternalSection")}</p>`}
-    </div>`;
-  }).join("");
+  const section = EXTERNAL_SECTIONS.some(([id]) => id === clinicStockSection) ? clinicStockSection : "general";
+  clinicStockSection = section;
+  const rows = assigned
+    .filter((row) => clinicItemSection(row) === section)
+    .slice()
+    .sort((a, b) => String(a.productName || "").localeCompare(String(b.productName || ""), state.lang === "ar" ? "ar" : "en"));
+  const sectionKey = EXTERNAL_SECTIONS.find(([id]) => id === section)?.[1] || "sectionGeneral";
   panel.innerHTML = `<div class="toolbar" style="margin-bottom:12px">
       <button class="btn btn-ghost" type="button" data-manager-clinic="">${t("back")}</button>
       <button class="btn btn-navy" type="button" data-print-clinic="${escapeAttr(managerClinicId)}">${t("print")}</button>
     </div>
     <h3>${escapeAttr(clinicName(managerClinicId))}</h3>
-    ${groups}`;
+    ${externalSectionNav(section, "data-clinic-section-tab", Object.fromEntries(EXTERNAL_SECTIONS.map(([id]) => [id, clinicPlaceAlertCount(managerClinicId, id)])))}
+    <div class="card table-wrap" id="clinic-section-${section}">
+      <h3>${t(sectionKey)} ${alertCountBadge(clinicPlaceAlertCount(managerClinicId, section))}</h3>
+      ${rows.length ? clinicTable(rows, true) : `<p class="empty">${t("noExternalSection")}</p>`}
+    </div>`;
   renderStaffAlerts();
 }
 
