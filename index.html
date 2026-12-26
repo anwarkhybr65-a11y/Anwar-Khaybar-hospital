@@ -67,14 +67,11 @@
             <button class="module-btn" type="button" data-module="warehouse" data-manager-only><span class="report-icon">🏬</span><span data-i18n="warehouses">المستودعات</span></button>
             <button class="module-btn" type="button" data-module="cleaning" data-manager-only><span class="report-icon">🧼</span><span data-i18n="cleaningWarehouse">مستودع مستلزمات النظافة</span></button>
             <button class="module-btn" type="button" data-module="cleaning-withdrawals" data-manager-only><span class="report-icon">🧴</span><span data-i18n="cleaningWithdrawals">مسحوبات النظافة</span></button>
-            <div class="alert-wrap module-alert">
-              <button class="module-btn alert-bell" id="alert-bell" type="button" aria-expanded="false" aria-controls="alert-panel">
-                <span class="report-icon" aria-hidden="true">🔔</span>
-                <span data-i18n="alertsTitle">التنبيهات</span>
-                <span class="alert-badge" id="alert-count" hidden>0</span>
-              </button>
-              <div class="alert-panel card" id="alert-panel" hidden></div>
-            </div>
+            <button class="module-btn alert-bell module-alert" id="alert-bell" type="button">
+              <span class="report-icon" aria-hidden="true">🔔</span>
+              <span data-i18n="alertsTitle">التنبيهات</span>
+              <span class="alert-badge" id="alert-count" hidden>0</span>
+            </button>
           </div>
           <div id="staff-alerts"></div>
           <div class="dash-cards" id="dash-cards" data-manager-only></div>
@@ -87,6 +84,11 @@
             <button class="report-btn" data-report="disposal" type="button"><span class="report-icon">🗑️</span><span data-i18n="disposalReport">تقرير الإتلاف</span></button>
           </div>
           <div class="clinic-report-list" id="clinic-report-list" hidden></div>
+        </section>
+
+        <section class="page" id="page-alerts">
+          <h2 class="page-title" data-i18n="alertsTitle">التنبيهات</h2>
+          <div id="alerts-page-panel"></div>
         </section>
 
         <section class="page" id="page-requests">

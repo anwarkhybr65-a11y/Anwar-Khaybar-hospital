@@ -380,6 +380,11 @@ const I18N = {
     externalSuppliesHint: "قائمة للطلب من خارج المستشفى، مقسمة على الأقسام السبعة.",
     alertsTitle: "التنبيهات",
     alertsEmpty: "لا توجد تنبيهات.",
+    alertPlacesHint: "اختر العيادة أو المستودع. الرقم هو عدد التنبيهات في ذلك المكان.",
+    alertSectionsHint: "اختر القسم. الرقم هو عدد التنبيهات في ذلك القسم.",
+    alertItemsHint: "هذه الأصناف في المكان المحدد. الانتقال يفتح مكان التنبيه.",
+    openAlertPlace: "فتح المكان",
+    warehousesPlace: "المستودع",
     noExternalProducts: "لا توجد مستلزمات خارجية. أضفها من صفحة المستلزمات الخارجية.",
     noExternalSection: "لا توجد أصناف في هذا القسم.",
     externalSection: "القسم",
@@ -724,6 +729,11 @@ const I18N = {
     externalSuppliesHint: "A request list from outside the hospital, split into the seven sections.",
     alertsTitle: "Alerts",
     alertsEmpty: "There are no alerts.",
+    alertPlacesHint: "Choose a clinic or warehouse. The number is how many alerts are in that place.",
+    alertSectionsHint: "Choose a section. The number is how many alerts are in that section.",
+    alertItemsHint: "These items are in the selected place. Go opens the alert location.",
+    openAlertPlace: "Open location",
+    warehousesPlace: "Warehouse",
     noExternalProducts: "There are no external supplies yet. Add them on the external supplies page.",
     noExternalSection: "There are no items in this section.",
     externalSection: "Section",
@@ -995,6 +1005,7 @@ function openPage(page) {
   document.querySelectorAll(".page").forEach((p) => p.classList.remove("active"));
   document.getElementById("page-" + page)?.classList.add("active");
   if (page === "clinic-stock") renderClinicStock();
+  if (page === "alerts") renderAlertsPage();
   if (page === "requests") renderRequests();
   if (page === "warehouse") renderWarehouse();
   if (page === "cleaning") renderCleaning();
@@ -1551,6 +1562,8 @@ let warehouseView = "dental";
 let managerClinicId = "";
 let requestClinicId = "";
 let alertView = "";
+let alertPlace = "";
+let alertSection = "";
 
 function supplyRows(items, includeStock) {
   return items.map((item) => {
@@ -1592,7 +1605,6 @@ function renderSupplyCategory() {
   if (emergencyTable) emergencyTable.innerHTML = table(supplyItemHeaders(false), supplyRows(state.supplyItems.filter(isEmergency).filter((item) => matchesCatalogName(item.itemName, "emergency")), false));
 }
 
-let alertPanelOpen = false;
 
 function sectionName(id) {
   const row = EXTERNAL_SECTIONS.find(([key]) => key === id);
@@ -1633,31 +1645,74 @@ function alertItemRow(name, detail, section, goHtml, extra = "") {
   </div>`;
 }
 
-function clinicAlertRows(kind) {
-  const clinics = isStaff() ? CLINICS.filter((clinic) => clinic.id === sessionClinic()) : CLINICS;
-  const rows = [];
-  clinics.forEach((clinic) => {
-    clinicAssignedRows(clinic.id).forEach((row) => {
-      const low = kind === "low" && clinicNeedsStockAlert(row);
-      const expiry = kind === "expiry" && clinicHasExpiryAlert(row);
-      if (!low && !expiry) return;
-      const section = `${clinicName(clinic.id)} — ${sectionName(clinicItemSection(row))}`;
-      const detail = low
-        ? `${countUnits(row.quantity)} ${t("completeBox")} · ${countUnits(row.openBoxes)} ${t("openBoxes")}`
-        : daysLabel(row.expiryDate);
-      rows.push(alertItemRow(
-        row.productName,
-        detail,
-        section,
-        alertGoButton({ "go-page": "clinic-stock", "go-clinic": clinic.id, "go-section": clinicItemSection(row) })
-      ));
-    });
-  });
-  return rows;
+function clinicAlertMatch(row, kind) {
+  return kind === "expiry" ? clinicHasExpiryAlert(row) : clinicNeedsStockAlert(row);
 }
 
-function managerLowAlertRows() {
-  const warehouse = lowStockItems()
+function clinicAlertCount(clinicId, kind, section) {
+  return clinicAssignedRows(clinicId).filter((row) => {
+    if (section && clinicItemSection(row) !== section) return false;
+    return clinicAlertMatch(row, kind);
+  }).length;
+}
+
+function clinicPlaceAlertCount(clinicId, section) {
+  return clinicAlertCount(clinicId, "low", section) + clinicAlertCount(clinicId, "expiry", section);
+}
+
+function warehouseAlertCount(warehouseId, kind) {
+  if (kind === "expiry") return expiryItems().filter((item) => itemWarehouse(item) === warehouseId).length;
+  return lowStockItems().filter((item) => itemWarehouse(item) === warehouseId).length;
+}
+
+function warehousePlaceAlertCount(warehouseId) {
+  return warehouseAlertCount(warehouseId, "low") + warehouseAlertCount(warehouseId, "expiry");
+}
+
+function cleaningAlertCount() {
+  return lowCleaningItems().length;
+}
+
+function alertKindCount(kind) {
+  const clinics = isStaff() ? [sessionClinic()] : CLINICS.map((clinic) => clinic.id);
+  const clinicCount = clinics.reduce((sum, clinicId) => sum + clinicAlertCount(clinicId, kind), 0);
+  if (!isManager()) return clinicCount;
+  if (kind === "expiry") {
+    return clinicCount + expiryItems().length;
+  }
+  return clinicCount + lowStockItems().length + cleaningAlertCount();
+}
+
+function clinicAlertItemRows(clinicId, kind, section) {
+  return clinicAssignedRows(clinicId)
+    .filter((row) => clinicAlertMatch(row, kind) && (!section || clinicItemSection(row) === section))
+    .map((row) => {
+      const detail = kind === "low"
+        ? `${countUnits(row.quantity)} ${t("completeBox")} · ${countUnits(row.openBoxes)} ${t("openBoxes")}`
+        : daysLabel(row.expiryDate);
+      return alertItemRow(
+        row.productName,
+        detail,
+        `${clinicName(clinicId)} — ${sectionName(clinicItemSection(row))}`,
+        alertGoButton({ "go-page": "clinic-stock", "go-clinic": clinicId, "go-section": clinicItemSection(row) })
+      );
+    });
+}
+
+function warehouseAlertItemRows(kind, warehouseId) {
+  if (kind === "expiry") {
+    return expiryItems()
+      .filter((item) => !warehouseId || itemWarehouse(item) === warehouseId)
+      .map((item) => alertItemRow(
+        item.itemName,
+        daysLabel(item.expiryDate),
+        warehouseName(itemWarehouse(item)),
+        alertGoButton({ "go-page": "warehouse", "go-warehouse": itemWarehouse(item) }),
+        `<button class="btn btn-sm btn-danger" type="button" data-dispose-item="${escapeAttr(item.id)}">${t("dispose")}</button> `
+      ));
+  }
+  return lowStockItems()
+    .filter((item) => !warehouseId || itemWarehouse(item) === warehouseId)
     .slice()
     .sort((a, b) => trackedStock(a) - trackedStock(b))
     .map((item) => alertItemRow(
@@ -1666,53 +1721,166 @@ function managerLowAlertRows() {
       warehouseName(itemWarehouse(item)),
       alertGoButton({ "go-page": "warehouse", "go-warehouse": itemWarehouse(item) })
     ));
-  const cleaning = lowCleaningItems().map((item) => alertItemRow(
+}
+
+function cleaningAlertItemRows() {
+  return lowCleaningItems().map((item) => alertItemRow(
     item.itemName,
     String(Number(item.stock) || 0),
     t("cleaningWarehouse"),
     alertGoButton({ "go-page": "cleaning" })
   ));
-  return clinicAlertRows("low").concat(warehouse, cleaning);
 }
 
-function managerExpiryAlertRows() {
-  const warehouse = expiryItems().map((item) => alertItemRow(
-    item.itemName,
-    daysLabel(item.expiryDate),
-    warehouseName(itemWarehouse(item)),
-    alertGoButton({ "go-page": "warehouse", "go-warehouse": itemWarehouse(item) }),
-    `<button class="btn btn-sm btn-danger" type="button" data-dispose-item="${escapeAttr(item.id)}">${t("dispose")}</button> `
-  ));
-  return clinicAlertRows("expiry").concat(warehouse);
+function alertCountBadge(count) {
+  return `<span class="tab-count">${Number(count) || 0}</span>`;
+}
+
+function alertPlaceButton(attrs, iconHtml, label, count) {
+  const data = Object.entries(attrs)
+    .map(([key, value]) => `data-${key}="${escapeAttr(value)}"`)
+    .join(" ");
+  return `<button class="module-btn alert-place-btn" type="button" ${data}>
+    ${alertCountBadge(count)}
+    ${iconHtml}
+    <span>${escapeAttr(label)}</span>
+  </button>`;
+}
+
+function currentAlertKind() {
+  return alertView === "expiry" ? "expiry" : "low";
+}
+
+function alertGoPlaceButton() {
+  if (isStaff() || alertPlace.startsWith("clinic:")) {
+    const clinicId = isStaff() ? sessionClinic() : alertPlace.slice(7);
+    return `<button class="btn btn-navy" type="button" data-alert-go data-go-page="clinic-stock" data-go-clinic="${escapeAttr(clinicId)}" data-go-section="${escapeAttr(alertSection || "general")}">${t("openAlertPlace")}</button>`;
+  }
+  if (alertPlace.startsWith("wh:")) {
+    return `<button class="btn btn-navy" type="button" data-alert-go data-go-page="warehouse" data-go-warehouse="${escapeAttr(alertPlace.slice(3))}">${t("openAlertPlace")}</button>`;
+  }
+  if (alertPlace === "cleaning") {
+    return `<button class="btn btn-navy" type="button" data-alert-go data-go-page="cleaning">${t("openAlertPlace")}</button>`;
+  }
+  return "";
+}
+
+function renderAlertBadge() {
+  const bell = document.getElementById("alert-bell");
+  const badge = document.getElementById("alert-count");
+  if (!bell || !badge) return;
+  const count = alertKindCount("low") + alertKindCount("expiry");
+  badge.hidden = count < 1;
+  badge.textContent = String(count);
+  bell.setAttribute("aria-label", `${t("alertsTitle")} ${count}`);
+}
+
+function renderAlertsPage() {
+  const panel = document.getElementById("alerts-page-panel");
+  renderAlertBadge();
+  if (!panel) return;
+  const kind = currentAlertKind();
+  const title = alertView === "expiry" ? t("expiryCard") : t("lowStockCard");
+  if (!alertView) {
+    panel.innerHTML = `<div class="alert-page-choices">
+      <button class="alert-choice" type="button" data-alert-view="low">📦<br />${t("lowStockCard")}<br /><small>${alertKindCount("low")}</small></button>
+      <button class="alert-choice" type="button" data-alert-view="expiry">⏳<br />${t("expiryCard")}<br /><small>${alertKindCount("expiry")}</small></button>
+    </div>`;
+    return;
+  }
+  if (isStaff()) {
+    const clinicId = sessionClinic();
+    if (!alertSection) {
+      const buttons = EXTERNAL_SECTIONS.map(([id, key]) => alertPlaceButton(
+        { "alert-section": id },
+        "",
+        t(key),
+        clinicAlertCount(clinicId, kind, id)
+      )).join("");
+      panel.innerHTML = `<div class="alert-toolbar">
+          <button class="btn btn-ghost" type="button" data-alert-back>${t("back")}</button>
+        </div>
+        <h3>${title}</h3>
+        <p class="empty">${t("alertSectionsHint")}</p>
+        <div class="alert-place-grid">${buttons}</div>`;
+      return;
+    }
+    const rows = clinicAlertItemRows(clinicId, kind, alertSection);
+    panel.innerHTML = `<div class="alert-toolbar">
+        <button class="btn btn-ghost" type="button" data-alert-back>${t("back")}</button>
+        ${alertGoPlaceButton()}
+      </div>
+      <h3>${title} — ${escapeAttr(clinicName(clinicId))} — ${escapeAttr(sectionName(alertSection))} ${alertCountBadge(rows.length)}</h3>
+      <p class="empty">${t("alertItemsHint")}</p>
+      <div class="card">${rows.length ? rows.join("") : `<p class="empty">${t("alertsEmpty")}</p>`}</div>`;
+    return;
+  }
+  if (!alertPlace) {
+    const clinicButtons = CLINICS.map((clinic) => alertPlaceButton(
+      { "alert-place": `clinic:${clinic.id}` },
+      `<span class="icon" style="background:${clinic.color}">${clinic.letter}</span>`,
+      clinicName(clinic.id),
+      clinicAlertCount(clinic.id, kind)
+    )).join("");
+    const warehouseButtons = WAREHOUSES.map((entry) => alertPlaceButton(
+      { "alert-place": `wh:${entry.id}` },
+      `<span class="report-icon">🏬</span>`,
+      warehouseName(entry.id),
+      warehouseAlertCount(entry.id, kind)
+    )).join("");
+    const cleaningButton = kind === "low"
+      ? alertPlaceButton({ "alert-place": "cleaning" }, `<span class="report-icon">🧼</span>`, t("cleaningWarehouse"), cleaningAlertCount())
+      : "";
+    panel.innerHTML = `<div class="alert-toolbar">
+        <button class="btn btn-ghost" type="button" data-alert-back>${t("back")}</button>
+      </div>
+      <h3>${title}</h3>
+      <p class="empty">${t("alertPlacesHint")}</p>
+      <div class="alert-place-grid">${clinicButtons}${warehouseButtons}${cleaningButton}</div>`;
+    return;
+  }
+  if (alertPlace.startsWith("clinic:") && !alertSection) {
+    const clinicId = alertPlace.slice(7);
+    const buttons = EXTERNAL_SECTIONS.map(([id, key]) => alertPlaceButton(
+      { "alert-section": id },
+      "",
+      t(key),
+      clinicAlertCount(clinicId, kind, id)
+    )).join("");
+    panel.innerHTML = `<div class="alert-toolbar">
+        <button class="btn btn-ghost" type="button" data-alert-back>${t("back")}</button>
+      </div>
+      <h3>${title} — ${escapeAttr(clinicName(clinicId))} ${alertCountBadge(clinicAlertCount(clinicId, kind))}</h3>
+      <p class="empty">${t("alertSectionsHint")}</p>
+      <div class="alert-place-grid">${buttons}</div>`;
+    return;
+  }
+  let rows = [];
+  let placeTitle = "";
+  if (alertPlace.startsWith("clinic:")) {
+    const clinicId = alertPlace.slice(7);
+    rows = clinicAlertItemRows(clinicId, kind, alertSection);
+    placeTitle = `${clinicName(clinicId)} — ${sectionName(alertSection)}`;
+  } else if (alertPlace.startsWith("wh:")) {
+    const warehouseId = alertPlace.slice(3);
+    rows = warehouseAlertItemRows(kind, warehouseId);
+    placeTitle = warehouseName(warehouseId);
+  } else if (alertPlace === "cleaning") {
+    rows = cleaningAlertItemRows();
+    placeTitle = t("cleaningWarehouse");
+  }
+  panel.innerHTML = `<div class="alert-toolbar">
+      <button class="btn btn-ghost" type="button" data-alert-back>${t("back")}</button>
+      ${alertGoPlaceButton()}
+    </div>
+    <h3>${title} — ${escapeAttr(placeTitle)} ${alertCountBadge(rows.length)}</h3>
+    <p class="empty">${t("alertItemsHint")}</p>
+    <div class="card">${rows.length ? rows.join("") : `<p class="empty">${t("alertsEmpty")}</p>`}</div>`;
 }
 
 function renderAlertCenter() {
-  const bell = document.getElementById("alert-bell");
-  const badge = document.getElementById("alert-count");
-  const panel = document.getElementById("alert-panel");
-  if (!bell || !badge || !panel) return;
-  const lowRows = isManager() ? managerLowAlertRows() : clinicAlertRows("low");
-  const expiryRows = isManager() ? managerExpiryAlertRows() : clinicAlertRows("expiry");
-  const count = lowRows.length + expiryRows.length;
-  badge.hidden = count < 1;
-  badge.textContent = String(count);
-  bell.setAttribute("aria-expanded", alertPanelOpen ? "true" : "false");
-  bell.setAttribute("aria-label", `${t("alertsTitle")} ${count}`);
-  panel.hidden = !alertPanelOpen;
-  if (!alertPanelOpen) return;
-  if (!alertView) {
-    panel.innerHTML = `<h3>${t("alertsTitle")}</h3>
-      <div class="alert-choices">
-        <button class="alert-choice" type="button" data-alert-view="low">📦<br />${t("lowStockCard")}<br /><small>${lowRows.length}</small></button>
-        <button class="alert-choice" type="button" data-alert-view="expiry">⏳<br />${t("expiryCard")}<br /><small>${expiryRows.length}</small></button>
-      </div>`;
-    return;
-  }
-  const rows = alertView === "expiry" ? expiryRows : lowRows;
-  const title = alertView === "expiry" ? t("expiryCard") : t("lowStockCard");
-  panel.innerHTML = `<button class="btn btn-ghost" type="button" data-alert-view="">${t("back")}</button>
-    <h3>${title}</h3>
-    ${rows.length ? rows.join("") : `<p class="empty">${t("alertsEmpty")}</p>`}`;
+  renderAlertBadge();
+  if (document.getElementById("page-alerts")?.classList.contains("active")) renderAlertsPage();
 }
 
 function renderDashboardAlerts() {
@@ -1855,7 +2023,7 @@ function renderWarehouse() {
   const panel = document.getElementById("warehouse-panel");
   const hint = document.getElementById("warehouse-hint");
   if (tabs) {
-    tabs.innerHTML = WAREHOUSES.map((entry) => `<button class="subnav-btn ${warehouseView === entry.id ? "active" : ""}" type="button" data-warehouse="${entry.id}">${escapeAttr(warehouseName(entry.id))}</button>`).join("");
+    tabs.innerHTML = WAREHOUSES.map((entry) => `<button class="subnav-btn ${warehouseView === entry.id ? "active" : ""}" type="button" data-warehouse="${entry.id}">${escapeAttr(warehouseName(entry.id))}${alertCountBadge(warehousePlaceAlertCount(entry.id))}</button>`).join("");
   }
   if (hint) hint.textContent = t(warehouseView === "general" ? "generalWarehouseHint" : warehouseView === "medical" ? "medicalWarehouseHint" : "dentalWarehouseHint");
   if (panel) panel.innerHTML = warehouseAddForm(warehouseView);
@@ -1920,7 +2088,7 @@ function renderWarehouse() {
     </tr>`;
   });
   const sqlNote = warehouseView !== "dental" && state.warehouseKindReady === false ? `<div class="clinic-alert">${t("warehouseKindNeedSql")}</div>` : "";
-  box.innerHTML = `<h3>${escapeAttr(warehouseName(warehouseView))}</h3>${sqlNote}${table([t("itemName"), t("unitSize"), t("itemType"), t("stockQty"), t("minStock"), t("expiryDate"), t("damaged"), t("saveStock"), ""], rows)}`;
+  box.innerHTML = `<h3>${escapeAttr(warehouseName(warehouseView))} ${alertCountBadge(warehousePlaceAlertCount(warehouseView))}</h3>${sqlNote}${table([t("itemName"), t("unitSize"), t("itemType"), t("stockQty"), t("minStock"), t("expiryDate"), t("damaged"), t("saveStock"), ""], rows)}`;
 }
 
 function renderPriceDiffs() {
@@ -3318,7 +3486,7 @@ function renderClinicStock() {
     panel.innerHTML = `
       <div class="card">
         <h3>${t("addClinicItem")}</h3>
-        ${externalSectionNav(clinicStockSection, "data-clinic-section-tab")}
+        ${externalSectionNav(clinicStockSection, "data-clinic-section-tab", Object.fromEntries(EXTERNAL_SECTIONS.map(([id]) => [id, clinicPlaceAlertCount(sessionClinic(), id)])))}
         <p class="empty">${t("staffQtyHint")}</p>
         <form class="form-grid" id="clinic-stock-form">
           <div><label>${t("itemName")}</label>${clinicItemComboHtml()}</div>
@@ -3353,7 +3521,7 @@ function renderClinicStock() {
       .slice()
       .sort((a, b) => String(a.productName || "").localeCompare(String(b.productName || ""), state.lang === "ar" ? "ar" : "en"));
     return `<div class="card table-wrap" id="clinic-section-${id}">
-      <h3>${t(key)}</h3>
+      <h3>${t(key)} ${alertCountBadge(clinicPlaceAlertCount(managerClinicId, id))}</h3>
       ${rows.length ? clinicTable(rows, true) : `<p class="empty">${t("noExternalSection")}</p>`}
     </div>`;
   }).join("");
@@ -3832,7 +4000,8 @@ function externalSectionOptions(selected) {
 function externalSectionNav(active, attr, counts) {
   return `<div class="subnav">${EXTERNAL_SECTIONS.map(([id, key]) => {
     const count = Number(counts?.[id]) || 0;
-    return `<button class="subnav-btn ${active === id ? "active" : ""}" type="button" ${attr}="${id}">${t(key)}${count ? `<span class="tab-count">${count}</span>` : ""}</button>`;
+    const badge = counts ? `<span class="tab-count">${count}</span>` : "";
+    return `<button class="subnav-btn ${active === id ? "active" : ""}" type="button" ${attr}="${id}">${t(key)}${badge}</button>`;
   }).join("")}</div>`;
 }
 
@@ -4880,7 +5049,7 @@ function renderCleaning() {
       </td>
     </tr>`;
   });
-  panel.innerHTML = `${cleaningSqlNote()}${form}<div class="card table-wrap"><h3>${isManager() ? t("cleaningWarehouse") : t("cleaningAvailable")}</h3>${table(headers, rows)}</div>`;
+  panel.innerHTML = `${cleaningSqlNote()}${form}<div class="card table-wrap"><h3>${isManager() ? t("cleaningWarehouse") : t("cleaningAvailable")} ${isManager() ? alertCountBadge(cleaningAlertCount()) : ""}</h3>${table(headers, rows)}</div>`;
 }
 
 function renderCleaningWithdrawals() {
@@ -5111,6 +5280,7 @@ function renderAll() {
   renderExternalSupplies();
   renderCleaning();
   renderCleaningWithdrawals();
+  renderAlertCenter();
   syncAllPieceQty();
   rememberRenderedWarehouseInputs();
 }
@@ -5601,24 +5771,45 @@ document.getElementById("clinic-subnav").addEventListener("click", (e) => {
   document.getElementById(id)?.classList.add("active");
 });
 
-document.getElementById("alert-bell")?.addEventListener("click", (e) => {
-  e.stopPropagation();
-  alertPanelOpen = !alertPanelOpen;
-  if (alertPanelOpen) alertView = "";
-  renderAlertCenter();
+document.getElementById("alert-bell")?.addEventListener("click", () => {
+  alertView = "";
+  alertPlace = "";
+  alertSection = "";
+  openPage("alerts");
 });
-document.getElementById("alert-panel")?.addEventListener("click", async (e) => {
-  e.stopPropagation();
+document.getElementById("page-alerts")?.addEventListener("click", async (e) => {
   const viewBtn = e.target.closest("[data-alert-view]");
   if (viewBtn) {
     alertView = viewBtn.dataset.alertView;
-    renderAlertCenter();
+    alertPlace = "";
+    alertSection = "";
+    renderAlertsPage();
+    return;
+  }
+  const backBtn = e.target.closest("[data-alert-back]");
+  if (backBtn) {
+    if (alertSection) alertSection = "";
+    else if (alertPlace) alertPlace = "";
+    else alertView = "";
+    renderAlertsPage();
+    return;
+  }
+  const placeBtn = e.target.closest("[data-alert-place]");
+  if (placeBtn) {
+    alertPlace = placeBtn.dataset.alertPlace || "";
+    alertSection = "";
+    renderAlertsPage();
+    return;
+  }
+  const sectionBtn = e.target.closest("[data-alert-section]");
+  if (sectionBtn) {
+    alertSection = sectionBtn.dataset.alertSection || "";
+    if (isStaff()) alertPlace = `clinic:${sessionClinic()}`;
+    renderAlertsPage();
     return;
   }
   const goBtn = e.target.closest("[data-alert-go]");
   if (goBtn) {
-    alertPanelOpen = false;
-    alertView = "";
     const page = goBtn.dataset.goPage;
     if (page === "clinic-stock") {
       if (isManager()) managerClinicId = goBtn.dataset.goClinic || "";
@@ -5629,17 +5820,10 @@ document.getElementById("alert-panel")?.addEventListener("click", async (e) => {
     if (page === "clinic-stock" && isManager() && goBtn.dataset.goSection) {
       document.getElementById(`clinic-section-${goBtn.dataset.goSection}`)?.scrollIntoView({ block: "start" });
     }
-    renderAlertCenter();
     return;
   }
   const disposeBtn = e.target.closest("[data-dispose-item]");
   if (disposeBtn) await disposeItem(disposeBtn.dataset.disposeItem);
-});
-document.addEventListener("click", () => {
-  if (!alertPanelOpen) return;
-  alertPanelOpen = false;
-  alertView = "";
-  renderAlertCenter();
 });
 
 document.getElementById("page-dashboard").addEventListener("click", async (e) => {
