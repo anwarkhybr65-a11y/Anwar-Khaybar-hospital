@@ -379,6 +379,7 @@ const I18N = {
     externalSupplies: "المستلزمات الخارجية",
     externalSuppliesHint: "قائمة للطلب من خارج المستشفى، مقسمة على الأقسام السبعة.",
     alertsTitle: "التنبيهات",
+    guideTitle: "دليل الاستخدام",
     alertsEmpty: "لا توجد تنبيهات.",
     alertPlacesHint: "اختر العيادة أو المستودع. الرقم هو عدد التنبيهات في ذلك المكان.",
     alertSectionsHint: "اختر القسم. الرقم هو عدد التنبيهات في ذلك القسم.",
@@ -728,6 +729,7 @@ const I18N = {
     externalSupplies: "External supplies",
     externalSuppliesHint: "A request list from outside the hospital, split into the seven sections.",
     alertsTitle: "Alerts",
+    guideTitle: "User guide",
     alertsEmpty: "There are no alerts.",
     alertPlacesHint: "Choose a clinic or warehouse. The number is how many alerts are in that place.",
     alertSectionsHint: "Choose a section. The number is how many alerts are in that section.",
@@ -1006,6 +1008,7 @@ function openPage(page) {
   document.getElementById("page-" + page)?.classList.add("active");
   if (page === "clinic-stock") renderClinicStock();
   if (page === "alerts") renderAlertsPage();
+  if (page === "guide") renderGuide();
   if (page === "requests") renderRequests();
   if (page === "warehouse") renderWarehouse();
   if (page === "cleaning") renderCleaning();
@@ -1881,6 +1884,294 @@ function renderAlertsPage() {
 function renderAlertCenter() {
   renderAlertBadge();
   if (document.getElementById("page-alerts")?.classList.contains("active")) renderAlertsPage();
+}
+
+function guideAudience() {
+  if (isAdmin()) return "admin";
+  if (roleOf() === "deputy") return "deputy";
+  if (isDoctor()) return "doctor";
+  if (isStaff()) return "nurse";
+  return "admin";
+}
+
+function guideCopy() {
+  const ar = state.lang !== "en";
+  const managerOps = ar
+    ? [
+        ["الدخول", [
+          "اختر الإدارة ثم اسم الحساب، وأدخل كلمة المرور المكونة من 6 أرقام.",
+          "من الشريط العلوي يمكن تغيير اللغة أو تسجيل الخروج.",
+          "زر الإعدادات أسفل الصفحة يفتح أسماء العيادات وحالة الاتصال.",
+        ]],
+        ["لوحة التحكم", [
+          "الأزرار تفتح الطلبات ومخزون العيادات وقائمة المخزون والمسحوبات والمستودعات والنظافة والتنبيهات.",
+          "رقم الطلبات يوضح الطلبات قيد الانتظار، واسم القسم يظهر بجانب الطلب.",
+          "التقارير الأسبوعية والشهرية والسنوية وتقرير الإتلاف خاصة بالإدارة.",
+        ]],
+        ["الطلبات", [
+          "اختر نوع الطلب ثم العيادة. الرقم على العيادة والقسم يوضح الطلبات المنتظرة.",
+          "راجع الطلب ثم اقبل أو ارفض أو عدّل الكمية قبل القبول.",
+          "قبول الطلب الداخلي يضيف الصنف مباشرة إلى مسحوبات العيادة ويخصمه من المستودع.",
+          "قبول طلب الإعادة يرجع الكمية إلى المستودع، وقبول الإتلاف يسجل الإتلاف.",
+        ]],
+        ["مخزون العيادات", [
+          "اضغط اسم العيادة ثم اختر القسم الذي تريد عرضه.",
+          "الرقم على القسم هو عدد التنبيهات فيه.",
+          "يمكن تعديل اسم الصنف أو حذفه، والطباعة تشمل كل أقسام العيادة.",
+        ]],
+        ["قائمة مخزون العيادات", [
+          "اكتب اسم الصنف والوحدة وعدد الحبات ثم اختر العيادة وأضفه.",
+          "بعد الإضافة يحدد طاقم العيادة العلب الكاملة والعلب المفتوحة وتاريخ الصلاحية.",
+        ]],
+        ["مسحوبات العيادات", [
+          "اختر العيادة لإضافة مسحوب أو مراجعة المسحوبات والمبالغ.",
+          "تبويب الإجمالي يعرض مجموع كل العيادات.",
+        ]],
+        ["المستودعات", [
+          "اختر مستودع الأسنان أو العام أو طب بشري.",
+          "أضف الصنف أو عدّل الكمية وتاريخ الصلاحية والحد الأدنى للتنبيه.",
+          "عيادات الأسنان تسحب من مستودع الأسنان والمستودع العام، والعيادات الطبية من مستودع طب بشري والمستودع العام.",
+        ]],
+        ["المستلزمات الخارجية", [
+          "اختر القسم ثم أضف الصنف أو عدّله أو احذفه.",
+          "هذه القائمة يستخدمها الطاقم عند إرسال طلب خارجي.",
+        ]],
+        ["مستلزمات الأسنان والطوارئ", [
+          "في مستلزمات الأسنان أضف الأصناف والموردين وراجع فروق الأسعار.",
+          "في مستلزمات الطوارئ أضف الأصناف وعدّلها.",
+        ]],
+        ["مستودع النظافة", [
+          "أضف أصناف النظافة وعدّل كمياتها.",
+          "من مسحوبات النظافة سجّل السحب باسم الطالب، ويُخصم من رصيد المستودع.",
+        ]],
+        ["التنبيهات", [
+          "افتح صفحة التنبيهات ثم اختر قاربت على النفاد أو قاربت صلاحيتها على الانتهاء.",
+          "اختر العيادة أو المستودع ثم القسم، وافتح المكان للوصول إلى الصنف.",
+        ]],
+        ["التقارير والأرشيف", [
+          "من لوحة التحكم افتح التقرير الأسبوعي أو الشهري أو السنوي، ثم اختر العيادة ونوع التقرير.",
+          "الأرشيف يحفظ ملفات السحوبات وسجل الأسعار والمدخلات والطلبات السابقة وأرشيف التقارير وسجل العمليات.",
+        ]],
+      ]
+    : [
+        ["Sign in", [
+          "Choose Administration, then the account name, and enter the 6-digit password.",
+          "Use the top bar to change the language or sign out.",
+          "The settings button at the bottom opens clinic names and the connection status.",
+        ]],
+        ["Dashboard", [
+          "The buttons open requests, clinic stock, the clinic item list, withdrawals, warehouses, cleaning, and alerts.",
+          "The requests number shows pending requests, and the section name appears beside the request.",
+          "Weekly, monthly, yearly, and disposal reports are for administration.",
+        ]],
+        ["Requests", [
+          "Choose the request type, then the clinic. The number on the clinic and section shows pending requests.",
+          "Review the request, then accept, reject, or edit the quantity before accepting.",
+          "Accepting an internal request adds the item to clinic withdrawals and deducts it from the warehouse.",
+          "Accepting a return puts the quantity back in the warehouse. Accepting disposal records the disposal.",
+        ]],
+        ["Clinic stock", [
+          "Press the clinic name, then choose the section you want to view.",
+          "The number on the section is how many alerts it has.",
+          "You can edit or delete an item name. Print includes every section of the clinic.",
+        ]],
+        ["Clinic item list", [
+          "Enter the item name, unit, and pieces per box, then choose the clinic and add it.",
+          "After it is added, clinic staff set the complete boxes, open boxes, and expiry date.",
+        ]],
+        ["Clinic withdrawals", [
+          "Choose a clinic to add a withdrawal or review withdrawals and amounts.",
+          "The totals tab shows the sum for all clinics.",
+        ]],
+        ["Warehouses", [
+          "Choose the dental, general, or medical warehouse.",
+          "Add an item or update quantity, expiry date, and the low-stock threshold.",
+          "Dental clinics draw from the dental and general warehouses. Medical clinics draw from the medical and general warehouses.",
+        ]],
+        ["External supplies", [
+          "Choose a section, then add, edit, or delete an item.",
+          "Clinic staff use this list when they send an external request.",
+        ]],
+        ["Dental and emergency supplies", [
+          "In dental supplies, add items and suppliers and review price differences.",
+          "In emergency supplies, add and edit items.",
+        ]],
+        ["Cleaning warehouse", [
+          "Add cleaning items and update their quantities.",
+          "In cleaning withdrawals, record the withdrawal under the requester name. The quantity is deducted from the warehouse.",
+        ]],
+        ["Alerts", [
+          "Open the alerts page, then choose items running low or items nearing expiry.",
+          "Choose the clinic or warehouse, then the section, and open the location to reach the item.",
+        ]],
+        ["Reports and archive", [
+          "From the dashboard, open the weekly, monthly, or yearly report, then choose the clinic and report type.",
+          "The archive keeps withdrawal files, the price log, inputs, previous requests, the reports archive, and the activity log.",
+        ]],
+      ];
+  const staffOps = ar
+    ? [
+        ["الدخول", [
+          "اختر عيادتك ثم اسم الحساب، وأدخل كلمة المرور المكونة من 6 أرقام.",
+          "من الشريط العلوي يمكن تغيير اللغة أو تسجيل الخروج.",
+        ]],
+        ["لوحة التحكم", [
+          "تظهر لك الطلبات ومخزون العيادة وطلبات العيادة والتنبيهات ودليل الاستخدام.",
+          "هذه الصفحات خاصة بعيادتك فقط.",
+        ]],
+        ["مخزون العيادة", [
+          "اختر القسم لعرض أصنافه.",
+          "أضف صنفاً باختياره من القائمة أو بكتابة الاسم. إذا كان موجوداً تُضاف الكمية إليه.",
+          "إذا كان الصنف في قسم آخر يظهر تنبيه، وتُضاف الكمية في قسمه.",
+          "حدّث العلب الكاملة والعلب المفتوحة وتاريخ الصلاحية ثم احفظ الكمية.",
+          "إذا لم يظهر الصنف في القائمة، يُضاف أولاً من الإدارة.",
+        ]],
+        ["الطلبات", [
+          "اختر نوع الطلب: خارجي أو داخلي أو نظافة أو إتلاف أو إعادة إلى المستودع.",
+          "في الطلب الخارجي اختر القسم ثم الصنف والكمية وأرسل الطلب.",
+          "طلب الإتلاف يحتاج ملاحظة.",
+          "تابع حالة الطلب: قيد الانتظار أو مقبول أو مرفوض.",
+        ]],
+        ["طلبات العيادة", [
+          "هذه الصفحة تعرض الطلبات المقبولة لعيادتك: الصنف والتاريخ والكمية ونوع الطلب.",
+        ]],
+        ["التنبيهات", [
+          "افتح التنبيهات ثم اختر قاربت على النفاد أو قاربت صلاحيتها على الانتهاء.",
+          "اختر القسم لعرض الأصناف، ثم افتح المكان للوصول إلى مخزون العيادة.",
+        ]],
+      ]
+    : [
+        ["Sign in", [
+          "Choose your clinic, then the account name, and enter the 6-digit password.",
+          "Use the top bar to change the language or sign out.",
+        ]],
+        ["Dashboard", [
+          "You see requests, clinic inventory, clinic requests, alerts, and the user guide.",
+          "These pages are for your clinic only.",
+        ]],
+        ["Clinic inventory", [
+          "Choose a section to view its items.",
+          "Add an item by choosing it from the list or typing the name. If it already exists, the quantity is added to it.",
+          "If the item is in another section, a notice appears and the quantity is added in that section.",
+          "Update the complete boxes, open boxes, and expiry date, then save the quantity.",
+          "If the item is not in the list, administration adds it first.",
+        ]],
+        ["Requests", [
+          "Choose the request type: external, internal, cleaning, disposal, or return to the warehouse.",
+          "For an external request, choose the section, then the item and quantity, and send the request.",
+          "A disposal request needs a note.",
+          "Follow the request status: pending, accepted, or rejected.",
+        ]],
+        ["Clinic requests", [
+          "This page shows accepted requests for your clinic: item, date, quantity, and request type.",
+        ]],
+        ["Alerts", [
+          "Open alerts, then choose items running low or items nearing expiry.",
+          "Choose a section to view the items, then open the location to reach clinic inventory.",
+        ]],
+      ];
+  if (ar) {
+    return {
+      admin: {
+        role: "دليل المسؤول",
+        intro: "هذا الدليل لحساب المسؤول. يوضح متابعة المخزون والطلبات، وإدارة الحسابات من الإعدادات.",
+        sections: [
+          ...managerOps,
+          ["الإعدادات والحسابات", [
+            "من الإعدادات يمكن تعديل أسماء العيادات.",
+            "إدارة الحسابات للمسؤول فقط: أدخل كلمة مرور المسؤول ثم اعرض الحسابات.",
+            "يمكن إضافة مستخدم أو حظره أو تغيير كلمة مروره. كلمة المرور 6 أرقام.",
+            "لا يمكن إضافة أكثر من مسؤولين اثنين، ويوجد نائب واحد فقط.",
+          ]],
+        ],
+      },
+      deputy: {
+        role: "دليل النائب",
+        intro: "هذا الدليل لحساب النائب. يوضح متابعة المخزون والطلبات والتقارير. إدارة الحسابات خاصة بالمسؤول.",
+        sections: [
+          ...managerOps,
+          ["الإعدادات", [
+            "من الإعدادات يمكن تعديل أسماء العيادات ومتابعة حالة الاتصال.",
+          ]],
+        ],
+      },
+      doctor: {
+        role: "دليل الطبيب",
+        intro: "هذا الدليل لحساب الطبيب. يوضح عمل العيادة: المخزون والطلبات والصرف والتنبيهات.",
+        sections: [
+          ...staffOps.slice(0, 3),
+          ["صرف الأصناف", [
+            "في مخزون العيادة اختر القسم، ثم اختر الصنف وأدخل الكمية والتاريخ واضغط صرف.",
+            "الصرف يخصم الكمية من مخزون العيادة.",
+          ]],
+          ...staffOps.slice(3),
+        ],
+      },
+      nurse: {
+        role: "دليل التمريض",
+        intro: "هذا الدليل لحساب التمريض. يوضح تحديث مخزون العيادة وإرسال الطلبات ومتابعة التنبيهات.",
+        sections: staffOps,
+      },
+    };
+  }
+  return {
+    admin: {
+      role: "Admin guide",
+      intro: "This guide is for the admin account. It covers stock, requests, and account management in settings.",
+      sections: [
+        ...managerOps,
+        ["Settings and accounts", [
+          "Settings can change clinic names.",
+          "Account management is for the admin only: enter the admin password, then show the accounts.",
+          "You can add a user, ban a user, or change a password. The password is 6 digits.",
+          "There can be at most two admins, and only one deputy.",
+        ]],
+      ],
+    },
+    deputy: {
+      role: "Deputy guide",
+      intro: "This guide is for the deputy account. It covers stock, requests, and reports. Account management belongs to the admin.",
+      sections: [
+        ...managerOps,
+        ["Settings", [
+          "Settings can change clinic names and show the connection status.",
+        ]],
+      ],
+    },
+    doctor: {
+      role: "Doctor guide",
+      intro: "This guide is for the doctor account. It covers clinic stock, requests, dispensing, and alerts.",
+      sections: [
+        ...staffOps.slice(0, 3),
+        ["Dispensing items", [
+          "In clinic inventory, choose the section, then the item, quantity, and date, and press Dispense.",
+          "Dispensing deducts the quantity from clinic stock.",
+        ]],
+        ...staffOps.slice(3),
+      ],
+    },
+    nurse: {
+      role: "Nursing guide",
+      intro: "This guide is for the nursing account. It covers updating clinic stock, sending requests, and following alerts.",
+      sections: staffOps,
+    },
+  };
+}
+
+function renderGuide() {
+  const panel = document.getElementById("guide-panel");
+  if (!panel) return;
+  const guide = guideCopy()[guideAudience()];
+  if (!guide) {
+    panel.innerHTML = "";
+    return;
+  }
+  panel.innerHTML = `<p class="guide-role">${escapeAttr(guide.role)}</p>
+    <p class="guide-intro">${escapeAttr(guide.intro)}</p>
+    ${guide.sections.map(([title, steps]) => `<div class="card guide-section">
+      <h3>${escapeAttr(title)}</h3>
+      <ol>${steps.map((step) => `<li>${escapeAttr(step)}</li>`).join("")}</ol>
+    </div>`).join("")}`;
 }
 
 function renderDashboardAlerts() {
@@ -5277,6 +5568,7 @@ function renderAll() {
   renderArchive();
   renderRequests();
   renderClinicStock();
+  renderGuide();
   renderClinicItemList();
   renderExternalSupplies();
   renderCleaning();

@@ -441,6 +441,20 @@ textarea { min-height: 84px; resize: vertical; }
   place-items: center;
   padding: 0 6px;
 }
+.guide-intro { margin: 0 0 16px; color: var(--muted); font-weight: 600; }
+.guide-role {
+  display: inline-block;
+  margin-bottom: 14px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: #e7f3f3;
+  color: var(--teal-dark);
+  font-weight: 800;
+}
+.guide-section { margin-bottom: 12px; }
+.guide-section h3 { margin-bottom: 8px; }
+.guide-section ol { margin: 0; padding-inline-start: 22px; }
+.guide-section li { margin: 0 0 8px; line-height: 1.7; }
 .product-search { max-width: 420px; margin-bottom: 12px; }
 .qty-saved {
   margin-top: 6px;
