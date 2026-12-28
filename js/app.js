@@ -4397,7 +4397,8 @@ function requestActions(row) {
   const review = row.status !== "pending"
     ? ""
     : row.kind === "dispose"
-      ? `<button class="btn btn-sm btn-primary" type="button" data-accept-request="${id}">${t("accept")}</button>`
+      ? `<button class="btn btn-sm btn-primary" type="button" data-accept-request="${id}">${t("accept")}</button>
+       <button class="btn btn-sm btn-navy" type="button" data-edit-request="${id}">${t("editRequest")}</button>`
       : `<button class="btn btn-sm btn-primary" type="button" data-accept-request="${id}">${t("accept")}</button>
        <button class="btn btn-sm btn-danger" type="button" data-reject-request="${id}">${t("reject")}</button>
        <button class="btn btn-sm btn-navy" type="button" data-edit-request="${id}">${t("editRequest")}</button>`;
@@ -4938,17 +4939,45 @@ function printRequest(id) {
 }
 
 function openEditRequest(id) {
-  const req = (state.requests || []).find((row) => row.id === id);
-  if (!req || !isManager()) return;
+  const req = (state.requests || []).find((row) => String(row.id) === String(id));
+  if (!req || !isManager() || req.status !== "pending") return;
   openModal(`
     <h3>${t("editRequest")}</h3>
     <form class="form-grid" id="request-edit-form">
       <input type="hidden" name="id" value="${escapeAttr(req.id)}" />
+      <div><label>${t("itemName")}</label><input value="${escapeAttr(req.productName)}" disabled /></div>
       <div><label>${t("quantity")}</label><input name="quantity" type="number" min="1" step="1" value="${Number(req.quantity) || 1}" required /></div>
       <div class="full"><label>${t("requestNote")}</label><input name="note" value="${escapeAttr(req.note || "")}" /></div>
-      <div class="full"><button class="btn btn-primary" type="submit">${t("saveRequest")}</button></div>
+      <div class="full"><button class="btn btn-primary" id="request-edit-save" type="button">${t("saveRequest")}</button></div>
     </form>
   `);
+  document.getElementById("request-edit-form")?.addEventListener("submit", (e) => {
+    e.preventDefault();
+  });
+  document.getElementById("request-edit-save")?.addEventListener("click", () => saveEditedRequest());
+}
+
+async function saveEditedRequest() {
+  const form = document.getElementById("request-edit-form");
+  if (!form || !isManager()) return;
+  const data = new FormData(form);
+  const req = (state.requests || []).find((row) => String(row.id) === String(data.get("id")));
+  const quantity = Math.floor(Number(data.get("quantity")));
+  if (!req || req.status !== "pending" || !Number.isFinite(quantity) || quantity < 1) return;
+  const previous = { quantity: req.quantity, note: req.note, saved: req.saved };
+  req.quantity = quantity;
+  req.note = String(data.get("note") || "").trim();
+  req.saved = true;
+  const ok = await persistRequest(req);
+  if (!ok) {
+    req.quantity = previous.quantity;
+    req.note = previous.note;
+    req.saved = previous.saved;
+    return;
+  }
+  await recordActivity("request_edit", `${requestKindLabel(req.kind)} — ${req.productName} — ${req.quantity}`);
+  closeModal();
+  renderRequests();
 }
 
 function userAdminMessage(code) {
@@ -6600,15 +6629,7 @@ document.getElementById("modal").addEventListener("submit", async (e) => {
   }
   if (e.target.id === "request-edit-form") {
     e.preventDefault();
-    const data = new FormData(e.target);
-    const req = (state.requests || []).find((row) => row.id === data.get("id"));
-    if (!req || !isManager()) return;
-    req.quantity = Number(data.get("quantity")) || req.quantity;
-    req.note = String(data.get("note") || "").trim();
-    req.saved = true;
-    closeModal();
-    await recordActivity("request_edit", `${requestKindLabel(req.kind)} — ${req.productName} — ${req.quantity}`);
-    await persistRequest(req);
+    await saveEditedRequest();
     return;
   }
   if (e.target.id === "clinic-names-form") {
