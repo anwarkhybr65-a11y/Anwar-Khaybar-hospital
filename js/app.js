@@ -168,8 +168,6 @@ const I18N = {
     inputsArchive: "المدخلات",
     inputsHint: "كل كمية تُضاف إلى أحد المستودعات تُسجل هنا.",
     dispense: "صرف",
-    dispenseClosed: "من المقفول",
-    dispenseOpen: "من المفتوح",
     dispenseArchive: "أرشيف الصرف",
     weeklyDispense: "صرف الأسبوع",
     monthlyDispense: "صرف الشهر",
@@ -520,8 +518,6 @@ const I18N = {
     inputsArchive: "Inputs",
     inputsHint: "Every quantity added to a warehouse is recorded here.",
     dispense: "Dispense",
-    dispenseClosed: "From closed",
-    dispenseOpen: "From open",
     dispenseArchive: "Dispense archive",
     weeklyDispense: "Dispensed this week",
     monthlyDispense: "Dispensed this month",
@@ -2105,9 +2101,9 @@ function guideCopy() {
         sections: [
           ...staffOps.slice(0, 3),
           ["صرف الأصناف", [
-            "في مخزون العيادة اختر القسم، ثم اختر الصنف.",
-            "أدخل الكمية من المقفول والكمية من المفتوح والتاريخ، ثم اضغط صرف.",
-            "الصرف يخصم كل كمية من مكانها في مخزون العيادة.",
+            "في مخزون العيادة اختر القسم، ثم اختر الصنف من القائمة. يظهر كل صنف فيه علب مفتوحة أو مقفلة.",
+            "أدخل الكمية والتاريخ ثم اضغط صرف.",
+            "الصرف يبدأ من العلب المفتوحة، وإذا لم تكفِ الكمية يكمل من العلب المقفلة.",
           ]],
           ...staffOps.slice(3),
         ],
@@ -2149,9 +2145,9 @@ function guideCopy() {
       sections: [
         ...staffOps.slice(0, 3),
         ["Dispensing items", [
-          "In clinic inventory, choose the section, then the item.",
-          "Enter the quantity from closed boxes, the quantity from open boxes, and the date, then press Dispense.",
-          "Each quantity is deducted from its own stock.",
+          "In clinic inventory, choose the section, then the item. Every item with open or closed boxes appears in the list.",
+          "Enter the quantity and the date, then press Dispense.",
+          "Dispensing starts with the open boxes. If they are not enough, the rest comes from the closed boxes.",
         ]],
         ...staffOps.slice(3),
       ],
@@ -3757,14 +3753,13 @@ function staffClinicQtyTable(rows) {
 
 function dispenseForm(clinicId) {
   if (!isDoctor() || clinicId !== sessionClinic()) return "";
-  const rows = clinicRows(clinicId).filter((row) => clinicItemSection(row) === clinicStockSection);
+  const rows = clinicAssignedRows(clinicId).filter((row) => clinicItemSection(row) === clinicStockSection && clinicBoxTotal(row) > 0);
   if (!rows.length) return "";
-  const options = rows.map((row) => `<option value="${escapeAttr(row.id)}">${escapeAttr(row.productName)} — ${t("dispenseClosed")} ${countUnits(row.quantity)} · ${t("dispenseOpen")} ${countUnits(row.openBoxes)}</option>`).join("");
+  const options = rows.map((row) => `<option value="${escapeAttr(row.id)}">${escapeAttr(row.productName)} — ${t("completeBox")} ${countUnits(row.quantity)} · ${t("openBoxes")} ${countUnits(row.openBoxes)}</option>`).join("");
   const note = state.dispensesMissing ? `<div class="clinic-alert">${t("warehouseKindNeedSql")}</div>` : "";
   return `${note}<form class="form-grid" data-dispense-form="${escapeAttr(clinicId)}">
     <div><label>${t("itemName")}</label><select name="stockId" required>${options}</select></div>
-    <div><label>${t("dispenseClosed")}</label><input name="closed" type="number" min="0" step="1" value="0" /></div>
-    <div><label>${t("dispenseOpen")}</label><input name="open" type="number" min="0" step="1" value="0" /></div>
+    <div><label>${t("quantity")}</label><input name="quantity" type="number" min="1" step="1" value="1" required /></div>
     <div><label>${t("date")}</label><input name="date" type="date" value="${todayISO()}" required /></div>
     <div class="full"><button class="btn btn-primary" type="submit">${t("dispense")}</button></div>
   </form>`;
@@ -3917,14 +3912,16 @@ async function submitDispense(form) {
   if (!isDoctor() || clinicId !== sessionClinic()) return;
   const data = new FormData(form);
   const stock = (state.clinicStock || []).find((row) => String(row.id) === String(data.get("stockId")) && row.clinicId === clinicId);
-  const closed = countUnits(data.get("closed"));
-  const open = countUnits(data.get("open"));
-  const quantity = closed + open;
-  if (!stock || quantity < 1) return;
-  if (closed > countUnits(stock.quantity) || open > countUnits(stock.openBoxes)) {
+  const quantity = Math.floor(Number(data.get("quantity")));
+  if (!stock || !Number.isFinite(quantity) || quantity < 1) return;
+  const openAvail = countUnits(stock.openBoxes);
+  const closedAvail = countUnits(stock.quantity);
+  if (quantity > openAvail + closedAvail) {
     alert(t("insufficientStock"));
     return;
   }
+  const open = Math.min(quantity, openAvail);
+  const closed = quantity - open;
   const catalog = (state.supplyItems || []).find((item) => String(item.id) === String(stock.productId) || itemNameKey(item.itemName) === itemNameKey(stock.productName));
   const reduced = await adjustClinicBoxes(stock, -closed, -open);
   if (!reduced) return;
@@ -3951,7 +3948,7 @@ async function submitDispense(form) {
   saved.row.openBoxes = open;
   if (!Array.isArray(state.dispenses)) state.dispenses = [];
   state.dispenses.unshift(saved.row);
-  await recordActivity("dispense", `${clinicName(clinicId)} — ${stock.productName} — ${t("dispenseClosed")} ${closed} — ${t("dispenseOpen")} ${open}`);
+  await recordActivity("dispense", `${clinicName(clinicId)} — ${stock.productName} — ${t("openBoxes")} ${open} — ${t("completeBox")} ${closed}`);
   persist();
 }
 
