@@ -168,6 +168,8 @@ const I18N = {
     inputsArchive: "المدخلات",
     inputsHint: "كل كمية تُضاف إلى أحد المستودعات تُسجل هنا.",
     dispense: "صرف",
+    dispenseClosed: "من المقفول",
+    dispenseOpen: "من المفتوح",
     dispenseArchive: "أرشيف الصرف",
     weeklyDispense: "صرف الأسبوع",
     monthlyDispense: "صرف الشهر",
@@ -518,6 +520,8 @@ const I18N = {
     inputsArchive: "Inputs",
     inputsHint: "Every quantity added to a warehouse is recorded here.",
     dispense: "Dispense",
+    dispenseClosed: "From closed",
+    dispenseOpen: "From open",
     dispenseArchive: "Dispense archive",
     weeklyDispense: "Dispensed this week",
     monthlyDispense: "Dispensed this month",
@@ -2101,8 +2105,9 @@ function guideCopy() {
         sections: [
           ...staffOps.slice(0, 3),
           ["صرف الأصناف", [
-            "في مخزون العيادة اختر القسم، ثم اختر الصنف وأدخل الكمية والتاريخ واضغط صرف.",
-            "الصرف يخصم الكمية من مخزون العيادة.",
+            "في مخزون العيادة اختر القسم، ثم اختر الصنف.",
+            "أدخل الكمية من المقفول والكمية من المفتوح والتاريخ، ثم اضغط صرف.",
+            "الصرف يخصم كل كمية من مكانها في مخزون العيادة.",
           ]],
           ...staffOps.slice(3),
         ],
@@ -2144,8 +2149,9 @@ function guideCopy() {
       sections: [
         ...staffOps.slice(0, 3),
         ["Dispensing items", [
-          "In clinic inventory, choose the section, then the item, quantity, and date, and press Dispense.",
-          "Dispensing deducts the quantity from clinic stock.",
+          "In clinic inventory, choose the section, then the item.",
+          "Enter the quantity from closed boxes, the quantity from open boxes, and the date, then press Dispense.",
+          "Each quantity is deducted from its own stock.",
         ]],
         ...staffOps.slice(3),
       ],
@@ -3279,7 +3285,7 @@ function consumptionRows(clinicId) {
     const monthValue = month.reduce((sum, row) => sum + Number(row.quantity) * Number(row.unitPrice), 0);
     const held = clinicRows(clinicId)
       .filter((row) => itemNameKey(row.productName) === key)
-      .reduce((sum, row) => sum + Number(row.quantity), 0);
+      .reduce((sum, row) => sum + clinicBoxTotal(row), 0);
     const days = weekQty > 0 ? Math.max(0, Math.round(held / (weekQty / 7))) : null;
     return { name: sample.productName, held, weekQty, monthQty, weekValue, monthValue, days };
   }).sort((a, b) => b.monthQty - a.monthQty || a.name.localeCompare(b.name, "ar"));
@@ -3753,11 +3759,12 @@ function dispenseForm(clinicId) {
   if (!isDoctor() || clinicId !== sessionClinic()) return "";
   const rows = clinicRows(clinicId).filter((row) => clinicItemSection(row) === clinicStockSection);
   if (!rows.length) return "";
-  const options = rows.map((row) => `<option value="${escapeAttr(row.id)}">${escapeAttr(row.productName)} — ${Number(row.quantity) || 0}</option>`).join("");
+  const options = rows.map((row) => `<option value="${escapeAttr(row.id)}">${escapeAttr(row.productName)} — ${t("dispenseClosed")} ${countUnits(row.quantity)} · ${t("dispenseOpen")} ${countUnits(row.openBoxes)}</option>`).join("");
   const note = state.dispensesMissing ? `<div class="clinic-alert">${t("warehouseKindNeedSql")}</div>` : "";
   return `${note}<form class="form-grid" data-dispense-form="${escapeAttr(clinicId)}">
     <div><label>${t("itemName")}</label><select name="stockId" required>${options}</select></div>
-    <div><label>${t("quantity")}</label><input name="quantity" type="number" min="1" step="1" value="1" required /></div>
+    <div><label>${t("dispenseClosed")}</label><input name="closed" type="number" min="0" step="1" value="0" /></div>
+    <div><label>${t("dispenseOpen")}</label><input name="open" type="number" min="0" step="1" value="0" /></div>
     <div><label>${t("date")}</label><input name="date" type="date" value="${todayISO()}" required /></div>
     <div class="full"><button class="btn btn-primary" type="submit">${t("dispense")}</button></div>
   </form>`;
@@ -3871,22 +3878,55 @@ function printClinicStock(clinicId) {
   printHtml(inner, clinicId && clinicId !== "all" ? clinicName(clinicId) : t("clinicStocks"));
 }
 
+async function adjustClinicBoxes(stock, closedDelta, openDelta) {
+  if (!stock) return false;
+  const previousClosed = countUnits(stock.quantity);
+  const previousOpen = countUnits(stock.openBoxes);
+  const nextClosed = previousClosed + Math.floor(Number(closedDelta) || 0);
+  const nextOpen = previousOpen + Math.floor(Number(openDelta) || 0);
+  if (nextClosed < 0 || nextOpen < 0) return false;
+  stock.quantity = nextClosed;
+  stock.openBoxes = nextOpen;
+  const saved = await saveClinicStock(stock);
+  if (saved?.error) {
+    stock.quantity = previousClosed;
+    stock.openBoxes = previousOpen;
+    notifyDbError(saved.error);
+    return false;
+  }
+  if (saved?.openSkipped && nextOpen !== previousOpen) {
+    stock.quantity = previousClosed;
+    stock.openBoxes = previousOpen;
+    await saveClinicStock(stock);
+    alert(t("openBoxesNeedSql"));
+    return false;
+  }
+  if (saved?.row) {
+    Object.assign(stock, saved.row, {
+      quantity: nextClosed,
+      openBoxes: saved.row.openBoxes === undefined ? nextOpen : saved.row.openBoxes,
+      piecesPerBox: saved.row.piecesPerBox === undefined ? stock.piecesPerBox : saved.row.piecesPerBox,
+      section: saved.row.section || stock.section,
+    });
+  }
+  return true;
+}
+
 async function submitDispense(form) {
   const clinicId = form.dataset.dispenseForm;
   if (!isDoctor() || clinicId !== sessionClinic()) return;
   const data = new FormData(form);
   const stock = (state.clinicStock || []).find((row) => String(row.id) === String(data.get("stockId")) && row.clinicId === clinicId);
-  const quantity = Math.floor(Number(data.get("quantity")));
-  if (!stock || !Number.isFinite(quantity) || quantity < 1) return;
-  if (quantity > Number(stock.quantity)) {
+  const closed = countUnits(data.get("closed"));
+  const open = countUnits(data.get("open"));
+  const quantity = closed + open;
+  if (!stock || quantity < 1) return;
+  if (closed > countUnits(stock.quantity) || open > countUnits(stock.openBoxes)) {
     alert(t("insufficientStock"));
     return;
   }
   const catalog = (state.supplyItems || []).find((item) => String(item.id) === String(stock.productId) || itemNameKey(item.itemName) === itemNameKey(stock.productName));
-  const reduced = await changeClinicStock(clinicId, stock.productId, stock.expiryDate || "", -quantity, {
-    productName: stock.productName,
-    unit: stock.unit || "",
-  });
+  const reduced = await adjustClinicBoxes(stock, -closed, -open);
   if (!reduced) return;
   const saved = await insertDispense({
     clinicId,
@@ -3898,19 +3938,20 @@ async function submitDispense(form) {
   });
   if (saved.missing) {
     state.dispensesMissing = true;
-    await changeClinicStock(clinicId, stock.productId, stock.expiryDate || "", quantity, { productName: stock.productName, unit: stock.unit || "" });
+    await adjustClinicBoxes(stock, closed, open);
     alert(t("warehouseKindNeedSql"));
     persist();
     return;
   }
   if (saved.error || !saved.row) {
-    await changeClinicStock(clinicId, stock.productId, stock.expiryDate || "", quantity, { productName: stock.productName, unit: stock.unit || "" });
+    await adjustClinicBoxes(stock, closed, open);
     notifyDbError(saved.error);
     return;
   }
+  saved.row.openBoxes = open;
   if (!Array.isArray(state.dispenses)) state.dispenses = [];
   state.dispenses.unshift(saved.row);
-  await recordActivity("dispense", `${clinicName(clinicId)} — ${stock.productName} — ${quantity}`);
+  await recordActivity("dispense", `${clinicName(clinicId)} — ${stock.productName} — ${t("dispenseClosed")} ${closed} — ${t("dispenseOpen")} ${open}`);
   persist();
 }
 
@@ -3920,11 +3961,16 @@ async function removeDispense(id) {
   if (!row || !confirm(t("confirmDeleteWithdrawal"))) return;
   const existing = (state.clinicStock || []).find((item) => item.clinicId === row.clinicId && String(item.productId) === String(row.productId));
   const expiry = existing?.expiryDate || "";
-  const restored = await changeClinicStock(row.clinicId, row.productId, expiry, Number(row.quantity) || 0, { productName: row.productName, unit: existing?.unit || "" });
+  const open = row.openBoxes == null ? 0 : countUnits(row.openBoxes);
+  const closed = row.openBoxes == null ? Number(row.quantity) || 0 : Math.max(0, (Number(row.quantity) || 0) - open);
+  const restored = existing && row.openBoxes != null
+    ? await adjustClinicBoxes(existing, closed, open)
+    : await changeClinicStock(row.clinicId, row.productId, expiry, Number(row.quantity) || 0, { productName: row.productName, unit: existing?.unit || "" });
   if (!restored) return;
   const result = await deleteDispense(row.id);
   if (result.error) {
-    await changeClinicStock(row.clinicId, row.productId, expiry, -(Number(row.quantity) || 0), { productName: row.productName, unit: existing?.unit || "" });
+    if (existing && row.openBoxes != null) await adjustClinicBoxes(existing, -closed, -open);
+    else await changeClinicStock(row.clinicId, row.productId, expiry, -(Number(row.quantity) || 0), { productName: row.productName, unit: existing?.unit || "" });
     notifyDbError(result.error);
     return;
   }
