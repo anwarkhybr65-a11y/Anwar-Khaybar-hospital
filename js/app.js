@@ -168,6 +168,8 @@ const I18N = {
     inputsArchive: "المدخلات",
     inputsHint: "كل كمية تُضاف إلى أحد المستودعات تُسجل هنا.",
     dispense: "صرف",
+    dispenseDone: "تم الصرف",
+    selectItem: "اختر الصنف",
     dispenseArchive: "أرشيف الصرف",
     weeklyDispense: "صرف الأسبوع",
     monthlyDispense: "صرف الشهر",
@@ -518,6 +520,8 @@ const I18N = {
     inputsArchive: "Inputs",
     inputsHint: "Every quantity added to a warehouse is recorded here.",
     dispense: "Dispense",
+    dispenseDone: "Dispensed",
+    selectItem: "Choose an item",
     dispenseArchive: "Dispense archive",
     weeklyDispense: "Dispensed this week",
     monthlyDispense: "Dispensed this month",
@@ -3758,7 +3762,7 @@ function dispenseForm(clinicId) {
   const options = rows.map((row) => `<option value="${escapeAttr(row.id)}">${escapeAttr(row.productName)} — ${t("completeBox")} ${countUnits(row.quantity)} · ${t("openBoxes")} ${countUnits(row.openBoxes)}</option>`).join("");
   const note = state.dispensesMissing ? `<div class="clinic-alert">${t("warehouseKindNeedSql")}</div>` : "";
   return `${note}<form class="form-grid" data-dispense-form="${escapeAttr(clinicId)}">
-    <div><label>${t("itemName")}</label><select name="stockId" required>${options}</select></div>
+    <div><label>${t("itemName")}</label><select name="stockId" required><option value="">${t("selectItem")}</option>${options}</select></div>
     <div><label>${t("quantity")}</label><input name="quantity" type="number" min="1" step="1" value="1" required /></div>
     <div><label>${t("date")}</label><input name="date" type="date" value="${todayISO()}" required /></div>
     <div class="full"><button class="btn btn-primary" type="submit">${t("dispense")}</button></div>
@@ -3950,6 +3954,7 @@ async function submitDispense(form) {
   state.dispenses.unshift(saved.row);
   await recordActivity("dispense", `${clinicName(clinicId)} — ${stock.productName} — ${t("openBoxes")} ${open} — ${t("completeBox")} ${closed}`);
   persist();
+  alert(t("dispenseDone"));
 }
 
 async function removeDispense(id) {
@@ -4569,7 +4574,7 @@ function renderRequests() {
     ? `<div class="card"><h3>${t("sendRequest")}</h3>
         ${sectionNav}
         ${visibleChoices.length ? `<form class="form-grid" data-request-form>
-          <div><label>${t("itemName")}</label><select name="itemId" required>${visibleChoices.map((choice) => `<option value="${escapeAttr(choice.value)}">${escapeAttr(choice.label)}</option>`).join("")}</select></div>
+          <div><label>${t("itemName")}</label><select name="itemId" required><option value="">${t("selectItem")}</option>${visibleChoices.map((choice) => `<option value="${escapeAttr(choice.value)}">${escapeAttr(choice.label)}</option>`).join("")}</select></div>
           <div><label>${t("quantity")}</label><input name="quantity" type="number" min="1" step="1" required /></div>
           <div class="full"><label>${noteLabel}</label><input name="note" ${noteRequired} /></div>
           <div class="full"><button class="btn btn-primary" type="submit">${t("sendRequest")}</button></div>
@@ -5425,7 +5430,7 @@ function renderCleaningWithdrawals() {
     .join("");
   const form = `<div class="card"><h3>${t("addWithdrawal")}</h3>
       ${available.length ? `<form class="form-grid" id="cleaning-withdraw-form">
-        <div><label>${t("itemName")}</label><select name="itemId" required>${options}</select></div>
+        <div><label>${t("itemName")}</label><select name="itemId" required><option value="">${t("selectItem")}</option>${options}</select></div>
         <div><label>${t("department")}</label><input name="department" required /></div>
         <div><label>${t("quantity")}</label><input name="quantity" type="number" min="1" step="1" required /></div>
         <div><label>${t("date")}</label><input name="date" type="date" value="${todayISO()}" required /></div>
